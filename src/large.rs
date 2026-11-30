@@ -29,7 +29,7 @@ pub(crate) fn supports_result(kind: &str) -> bool {
 pub(crate) fn seek_only(kind: &str) -> bool {
     matches!(
         kind,
-        "ogg" | "opus" | "ogv" | "ebml" | "mkv" | "webm" | "rf64" | "bw64"
+        "ogg" | "opus" | "ogv" | "ebml" | "mkv" | "webm" | "rf64" | "bw64" | "mp4"
     )
 }
 
@@ -92,6 +92,12 @@ pub(crate) fn inspect_with_progress(
                 return Ok(None);
             };
             (size, kind, Validation::StructureChecked)
+        }
+        "mp4" => {
+            let Some(size) = containers::mp4(input, start, cancel)? else {
+                return Ok(None);
+            };
+            (size, "mp4", Validation::StructureChecked)
         }
         "tar" => {
             let Some(size) = tar(input, start, cancel)? else {

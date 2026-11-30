@@ -118,8 +118,27 @@ impl<R: Seek> Seek for Reader<'_, R> {
         self.input.seek(from)
     }
 }
+#[cfg(test)]
 pub(crate) fn scan(
     input: &mut (impl Read + Seek),
+    cancel: &AtomicBool,
+    event: impl FnMut(Event),
+    buffer_size: usize,
+    area_end: &dyn Fn(u64) -> u64,
+) -> io::Result<()> {
+    scan_filtered(
+        input,
+        crate::ScanMedia::ALL,
+        cancel,
+        event,
+        buffer_size,
+        area_end,
+    )
+}
+
+pub(crate) fn scan_filtered(
+    input: &mut (impl Read + Seek),
+    media: crate::ScanMedia,
     cancel: &AtomicBool,
     mut event: impl FnMut(Event),
     buffer_size: usize,
@@ -132,7 +151,7 @@ pub(crate) fn scan(
         cancel,
         area_end,
     };
-    let result = crate::scan_reader_with_filter(
+    let result = crate::scan_reader_with_media(
         &mut reader,
         cancel,
         |e| {
@@ -153,6 +172,7 @@ pub(crate) fn scan(
                 .next_back()
                 .is_none_or(|(_, &stop)| offset >= stop)
         }),
+        media,
     );
     for (offset, bytes) in damage.borrow_mut().pending.drain(..) {
         event(Event::Unreadable { offset, bytes });

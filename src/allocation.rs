@@ -387,12 +387,26 @@ fn subtract(ranges: &[(u64, u64)], owned: &[(u64, u64)]) -> Vec<(u64, u64)> {
 fn to_usize_min(length: u64) -> usize {
     crate::bytes::to_usize(length.min(1024 * 1024))
 }
+#[cfg(test)]
 pub(crate) fn scan(
     input: &mut (impl Read + Seek),
     total: u64,
     cancel: &AtomicBool,
+    event: impl FnMut(crate::Event),
+) -> io::Result<()> {
+    scan_filtered(input, total, crate::ScanMedia::ALL, cancel, event)
+}
+
+pub(crate) fn scan_filtered(
+    input: &mut (impl Read + Seek),
+    total: u64,
+    media: crate::ScanMedia,
+    cancel: &AtomicBool,
     mut event: impl FnMut(crate::Event),
 ) -> io::Result<()> {
+    if media.is_empty() {
+        return Ok(());
+    }
     let mut plan = match plan(input, total, cancel) {
         Err(e) if e.kind() == io::ErrorKind::Interrupted && cancel.load(Ordering::Relaxed) => {
             return Ok(());
@@ -413,8 +427,10 @@ pub(crate) fn scan(
         if file.validation != crate::Validation::Unverified {
             known.insert(file.offset);
         }
-        resident_bytes += file.resident_data.as_ref().map_or(0, |data| data.len());
-        event(crate::Event::Found(file));
+        if media.allows_kind(file.kind) {
+            resident_bytes += file.resident_data.as_ref().map_or(0, |data| data.len());
+            event(crate::Event::Found(file));
+        }
     }
     if cancel.load(Ordering::Relaxed) || plan.ranges.is_empty() {
         return Ok(());
@@ -458,11 +474,15 @@ pub(crate) fn scan(
         position: 0,
     };
     let mut limited = false;
-    crate::resilient::scan(
+    crate::resilient::scan_filtered(
         &mut stream,
+        media,
         cancel,
         |e| match e {
             crate::Event::Found(mut file) => {
+                if !media.allows_kind(file.kind) {
+                    return;
+                }
                 resident_bytes += file.resident_data.as_ref().map_or(0, |data| data.len());
                 if resident_bytes > MAX_MAP {
                     limited = true;

@@ -37,7 +37,7 @@ mod ui {
     slint::include_modules!();
 }
 use reclaim::i18n;
-use reclaim::{Event, Found};
+use reclaim::{Event, Found, ScanMedia};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 #[cfg(target_os = "linux")]
 use std::io::Write;
@@ -85,6 +85,7 @@ struct Reclaim {
     unused_scan: bool,
     allocation_ready: bool,
     scanned: u64,
+    scan_media: ScanMedia,
     total: u64,
     source_size: Option<u64>,
     /// A disk image chosen with "Open disk image", and its size, listed as a source row.
@@ -180,6 +181,7 @@ impl Default for Reclaim {
             unused_scan: false,
             allocation_ready: true,
             scanned: 0,
+            scan_media: ScanMedia::ALL,
             total: 0,
             source_size: None,
             opened_image: None,
@@ -229,6 +231,10 @@ impl Reclaim {
         let Some(path) = self.source.clone() else {
             return;
         };
+        if self.scan_media.is_empty() {
+            return;
+        }
+        let scan_media = self.scan_media;
         self.results.clear();
         self.inspected = None;
         self.filter.clear();
@@ -328,9 +334,20 @@ impl Reclaim {
                     }
                 };
                 if trace.is_none() {
-                    return reclaim::scan_unused_reader(&mut input, size, &cancel, forward_event);
+                    return reclaim::scan_unused_reader_filtered(
+                        &mut input,
+                        size,
+                        scan_media,
+                        &cancel,
+                        forward_event,
+                    );
                 }
-                reclaim::scan_unused_reader(&mut input, size, &cancel, |event| {
+                reclaim::scan_unused_reader_filtered(
+                    &mut input,
+                    size,
+                    scan_media,
+                    &cancel,
+                    |event| {
                     if let Some(active) = &mut trace {
                         if diagnostics::debug_enabled() {
                             active.event(&event);
@@ -940,8 +957,18 @@ impl Reclaim {
         ui.set_drives_refreshing(self.drives_loading);
         let can_check = !self.working() && self.source.is_some();
         ui.set_can_check(can_check);
+        ui.set_scan_all(self.scan_media.is_all());
+        ui.set_scan_pictures(self.scan_media.contains_category(1));
+        ui.set_scan_documents(self.scan_media.contains_category(2));
+        ui.set_scan_archives(self.scan_media.contains_category(3));
+        ui.set_scan_audio(self.scan_media.contains_category(4));
+        ui.set_scan_video(self.scan_media.contains_category(5));
+        ui.set_scan_applications(self.scan_media.contains_category(6));
+        ui.set_scan_icons(self.scan_media.contains_category(7));
+        ui.set_scan_mp4(self.scan_media.is_mp4_selected());
         ui.set_can_scan(
             can_check
+                && !self.scan_media.is_empty()
                 && self
                     .drives
                     .iter()
@@ -1577,6 +1604,13 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
             if let Some(f) = s.results.get_mut(i) {
                 f.selected = selected;
             }
+        }
+    });
+    action_with!(on_toggle_scan_media, |s, category: i32| {
+        if !s.working()
+            && let Ok(category) = usize::try_from(category)
+        {
+            s.scan_media.toggle_category(category);
         }
     });
 }
