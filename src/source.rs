@@ -23,16 +23,32 @@ impl<R> std::fmt::Debug for SourceReader<R> {
             .finish_non_exhaustive()
     }
 }
+const MAX_WINDOW: usize = 4 * 1024 * 1024;
+
 impl<R: Read + Seek> SourceReader<R> {
     pub fn new(inner: R, alignment: usize, size: Option<u64>) -> io::Result<Self> {
+        Self::with_window(inner, alignment, size, 1024 * 1024)
+    }
+
+    pub fn with_window(
+        inner: R,
+        alignment: usize,
+        size: Option<u64>,
+        window_size: usize,
+    ) -> io::Result<Self> {
         if !alignment.is_power_of_two() || alignment > 65536 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Invalid source sector size",
             ));
         }
-        let window_size = if alignment == 1 { 0 } else { 1024 * 1024 };
-        // audit-allow(DOS-ALLOC): at most 1 MiB plus an alignment checked to be <= 64 KiB.
+        let window_size = if alignment == 1 {
+            0
+        } else {
+            let clamped = window_size.clamp(alignment, MAX_WINDOW);
+            clamped - clamped % alignment
+        };
+        // audit-allow(DOS-ALLOC): at most 4 MiB plus an alignment checked to be <= 64 KiB.
         let cache = vec![0; window_size + alignment];
         let cache_start = (alignment - (cache.as_ptr() as usize % alignment)) % alignment;
         Ok(Self {

@@ -394,11 +394,18 @@ fn is_mp4_box_type(kind: &[u8]) -> bool {
         && kind.iter().all(|&byte| (0x20..=0x7e).contains(&byte))
 }
 
+fn in_mdat_payload(mdat_payloads: &[(u64, u64)], offset: u64) -> bool {
+    let idx = mdat_payloads.partition_point(|&(start, _)| start <= offset);
+    idx.checked_sub(1)
+        .and_then(|i| mdat_payloads.get(i))
+        .is_some_and(|&(_, end)| offset < end)
+}
+
 struct Mp4Walker<'a, R> {
     input: &'a mut R,
     cancel: &'a AtomicBool,
     budget: usize,
-    chunk_bounds: Option<(u64, u64)>,
+    chunk_tables: Vec<(u64, u64, u64)>,
 }
 
 impl<R: Read + Seek> Mp4Walker<'_, R> {
@@ -410,11 +417,52 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
         true
     }
 
-    fn record_chunk(&mut self, offset: u64) {
-        self.chunk_bounds = Some(match self.chunk_bounds {
-            Some((min_offset, max_offset)) => (min_offset.min(offset), max_offset.max(offset)),
-            None => (offset, offset),
-        });
+    fn validate_chunk_offsets(&mut self, mdat_payloads: &[(u64, u64)]) -> io::Result<bool> {
+        let mut block = [0u8; 4096];
+        for idx in 0..self.chunk_tables.len() {
+            let Some(&(start_at, end_at, entry_width)) = self.chunk_tables.get(idx) else {
+                return Ok(false);
+            };
+            let mut cursor = start_at;
+            while cursor < end_at {
+                if !self.step() {
+                    return Ok(false);
+                }
+                let remaining = end_at - cursor;
+                let to_read = bytes::to_usize(remaining.min(block.len() as u64));
+                let Some(slice) = block.get_mut(..to_read) else {
+                    return Ok(false);
+                };
+                if !read_at(self.input, cursor, slice, self.cancel)? {
+                    return Ok(false);
+                }
+                if entry_width == 4 {
+                    let (chunks, rem) = slice.as_chunks::<4>();
+                    if !rem.is_empty() {
+                        return Ok(false);
+                    }
+                    for raw in chunks {
+                        let offset = u64::from(u32::from_be_bytes(*raw));
+                        if !in_mdat_payload(mdat_payloads, offset) {
+                            return Ok(false);
+                        }
+                    }
+                } else {
+                    let (chunks, rem) = slice.as_chunks::<8>();
+                    if !rem.is_empty() {
+                        return Ok(false);
+                    }
+                    for raw in chunks {
+                        let offset = u64::from_be_bytes(*raw);
+                        if !in_mdat_payload(mdat_payloads, offset) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                cursor += to_read as u64;
+            }
+        }
+        Ok(true)
     }
 
     fn fullbox_version(&mut self, at: u64) -> io::Result<Option<u8>> {
@@ -441,7 +489,7 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
         if !matches!(version, 0 | 1)
             || flags != 0
             || entry_count
-                .checked_mul(8)
+                .checked_mul(16)
                 .and_then(|bytes_len| bytes_len.checked_add(8))
                 .is_none_or(|min_payload| payload < min_payload)
         {
@@ -457,7 +505,7 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
             let Some(entry) = mp4_box(self.input, cursor, end, self.cancel)? else {
                 return Ok(None);
             };
-            if !is_mp4_box_type(&entry.kind) {
+            if !is_mp4_box_type(&entry.kind) || entry.end - entry.data < 8 {
                 return Ok(None);
             }
             cursor = entry.end;
@@ -489,6 +537,9 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
                     stsd_entries = Some(entries);
                 }
                 b"stco" | b"co64" => {
+                    if chunk_table_seen {
+                        return Ok(false);
+                    }
                     let entry_width: u64 = if &child.kind == b"stco" { 4 } else { 8 };
                     let mut head = [0; 8];
                     if payload < 8 || !read_at(self.input, child.data, &mut head, self.cancel)? {
@@ -506,41 +557,11 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
                     }
                     if count > 0 {
                         has_media_chunks = true;
-                        let Some(mut cursor) = child.data.checked_add(8) else {
+                        let Some(entries_start) = child.data.checked_add(8) else {
                             return Ok(false);
                         };
-                        let mut block = [0u8; 4096];
-                        while cursor < child.end {
-                            if !self.step() {
-                                return Ok(false);
-                            }
-                            let remaining = child.end - cursor;
-                            let to_read = bytes::to_usize(remaining.min(block.len() as u64));
-                            let Some(slice) = block.get_mut(..to_read) else {
-                                return Ok(false);
-                            };
-                            if !read_at(self.input, cursor, slice, self.cancel)? {
-                                return Ok(false);
-                            }
-                            if entry_width == 4 {
-                                let (chunks, rem) = slice.as_chunks::<4>();
-                                if !rem.is_empty() {
-                                    return Ok(false);
-                                }
-                                for raw in chunks {
-                                    self.record_chunk(u64::from(u32::from_be_bytes(*raw)));
-                                }
-                            } else {
-                                let (chunks, rem) = slice.as_chunks::<8>();
-                                if !rem.is_empty() {
-                                    return Ok(false);
-                                }
-                                for raw in chunks {
-                                    self.record_chunk(u64::from_be_bytes(*raw));
-                                }
-                            }
-                            cursor += to_read as u64;
-                        }
+                        self.chunk_tables
+                            .push((entries_start, child.end, entry_width));
                     }
                     chunk_table_seen = true;
                 }
@@ -783,7 +804,7 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
     fn has_valid_continuation(&mut self, start_at: u64) -> io::Result<Option<bool>> {
         let mut cursor = start_at;
         let mut peek = [0; 8];
-        for _ in 0..MAX_UNKNOWN_MP4_BOXES {
+        for unknown_seen in 0..=MAX_UNKNOWN_MP4_BOXES {
             if !self.step() {
                 return Ok(None);
             }
@@ -802,7 +823,7 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
                 };
                 return Ok(Some(read_at(self.input, last, &mut [0], self.cancel)?));
             }
-            if !is_mp4_box_type(kind) {
+            if unknown_seen == MAX_UNKNOWN_MP4_BOXES || !is_mp4_box_type(kind) {
                 return Ok(Some(false));
             }
             let Some(unknown) = mp4_box(self.input, cursor, u64::MAX, self.cancel)? else {
@@ -840,15 +861,14 @@ pub(super) fn mp4(
         return Ok(None);
     }
 
-    let ftyp_end = ftyp.end - start;
     let mut at = ftyp.end;
     let mut moov_seen = false;
-    let mut mdat_seen = false;
+    let mut mdat_payloads: Vec<(u64, u64)> = Vec::new();
     let mut walker = Mp4Walker {
         input,
         cancel,
         budget: 100_000,
-        chunk_bounds: None,
+        chunk_tables: Vec::new(),
     };
     let mut peek = [0; 8];
 
@@ -891,7 +911,7 @@ pub(super) fn mp4(
             }
             b"mdat" => {
                 if top.end > top.data {
-                    mdat_seen = true;
+                    mdat_payloads.push((top.data - start, top.end - start));
                 }
             }
             b"moof" if !walker.validate_moof(top.data, top.end)? => {
@@ -902,14 +922,11 @@ pub(super) fn mp4(
         at = top.end;
     }
 
-    if !moov_seen || !mdat_seen {
+    if !moov_seen || mdat_payloads.is_empty() {
         return Ok(None);
     }
-    let size = at - start;
-    if let Some((min_offset, max_offset)) = walker.chunk_bounds
-        && (min_offset < ftyp_end || max_offset >= size)
-    {
+    if !walker.validate_chunk_offsets(&mdat_payloads)? {
         return Ok(None);
     }
-    Ok(Some(size))
+    Ok(Some(at - start))
 }

@@ -128,7 +128,7 @@ pub(crate) fn scan(
 ) -> io::Result<()> {
     scan_filtered(
         input,
-        crate::ScanMedia::ALL,
+        crate::ScanMode::all_bytes(),
         cancel,
         event,
         buffer_size,
@@ -138,7 +138,7 @@ pub(crate) fn scan(
 
 pub(crate) fn scan_filtered(
     input: &mut (impl Read + Seek),
-    media: crate::ScanMedia,
+    mode: crate::ScanMode,
     cancel: &AtomicBool,
     mut event: impl FnMut(Event),
     buffer_size: usize,
@@ -151,7 +151,7 @@ pub(crate) fn scan_filtered(
         cancel,
         area_end,
     };
-    let result = crate::scan_reader_with_media(
+    let result = crate::scan_reader_with_mode(
         &mut reader,
         cancel,
         |e| {
@@ -172,7 +172,7 @@ pub(crate) fn scan_filtered(
                 .next_back()
                 .is_none_or(|(_, &stop)| offset >= stop)
         }),
-        media,
+        mode,
     );
     for (offset, bytes) in damage.borrow_mut().pending.drain(..) {
         event(Event::Unreadable { offset, bytes });

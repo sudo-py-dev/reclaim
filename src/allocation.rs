@@ -367,7 +367,9 @@ fn exclude_known_files(input: &mut (impl Read + Seek), plan: &mut Plan, media: c
                 }
                 None => file.validation = crate::Validation::Unverified,
             }
-        } else if kind.is_some_and(|detected| crate::same_format_family(file.kind, detected)) {
+        } else if kind.is_some_and(|detected| crate::same_format_family(file.kind, detected))
+            && (file.kind != "mp4" || is_valid_mp4_record(input, file, &head))
+        {
             if media.allows_kind(file.kind) {
                 owned.extend(extents.iter().copied());
             }
@@ -453,7 +455,9 @@ pub(crate) fn scan_filtered(
     // Files rebuilt from records come first; carving must not list them again.
     let mut known = std::collections::HashSet::new();
     for file in std::mem::take(&mut plan.files) {
-        if media.allows_kind(file.kind) {
+        if media.allows_kind(file.kind)
+            && !(media.is_mp4_only() && file.validation == crate::Validation::Unverified)
+        {
             // An unverified record's space is still carved; a newer file found
             // there by carving is real and must not be hidden behind the record.
             if file.validation != crate::Validation::Unverified {

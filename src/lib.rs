@@ -1446,7 +1446,9 @@ pub(crate) fn scan_reader_with_mode(
                 {
                     next_format = Some(&MP4_FORMAT);
                 }
-                if let Some(size) = end {
+                if let Some(size) = end
+                    && media.allows_kind(kind)
+                {
                     if matches!(
                         checked,
                         Validation::ImageDecoded | Validation::StructureChecked
@@ -1454,19 +1456,17 @@ pub(crate) fn scan_reader_with_mode(
                     {
                         skip_until = offset + size;
                     }
-                    if media.allows_kind(kind) {
-                        event(Event::Found(Found {
-                            offset,
-                            size,
-                            kind,
-                            selected: true,
-                            validation: checked,
-                            original_name: None,
-                            resident_data: None,
-                            ntfs: None,
-                            extents: None,
-                        }));
-                    }
+                    event(Event::Found(Found {
+                        offset,
+                        size,
+                        kind,
+                        selected: true,
+                        validation: checked,
+                        original_name: None,
+                        resident_data: None,
+                        ntfs: None,
+                        extents: None,
+                    }));
                 }
             }
             i += step;

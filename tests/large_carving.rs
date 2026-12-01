@@ -606,7 +606,8 @@ fn mp4_validates_moof_traf_and_tfhd_boxes() {
     let ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isommp41");
     let mdat = mp4_box(b"mdat", b"video-frame-bytes");
     let ftyp_len = u32::try_from(ftyp.len()).unwrap();
-    let moov = minimal_moov(ftyp_len + 8);
+    let moov_len = u32::try_from(minimal_moov(0).len()).unwrap();
+    let moov = minimal_moov(ftyp_len + moov_len + 8);
     let mfhd = mp4_box(b"mfhd", &[0; 8]);
     let trun = mp4_box(b"trun", &[0; 8]);
 
@@ -871,6 +872,23 @@ fn mp4_validates_stsd_entry_bounds_and_requires_entry_for_nonempty_chunk_tables(
     let files = scan(&valid_mp4);
     assert_eq!(files.len(), 1);
 
+    let dir = tempfile::tempdir().unwrap();
+    let assert_format_rejection = |bad_mp4: &[u8], name: &str| {
+        let mut candidate = files[0].clone();
+        candidate.size = bad_mp4.len() as u64;
+        let err = recover_reader(
+            &mut std::io::Cursor::new(bad_mp4),
+            &dir.path().join(name),
+            &candidate,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string().contains("failed format checks"),
+            "unexpected recovery error: {err}"
+        );
+    };
+
     // 1. Empty stsd (entry_count == 0) paired with a nonempty chunk table must fail scan and recovery.
     let empty_stsd = mp4_box(b"stsd", &[0; 8]);
     let empty_stsd_with_chunks = [
@@ -880,18 +898,11 @@ fn mp4_validates_stsd_entry_bounds_and_requires_entry_for_nonempty_chunk_tables(
     ]
     .concat();
     assert!(scan(&empty_stsd_with_chunks).is_empty());
-    let dir = tempfile::tempdir().unwrap();
-    assert!(
-        recover_reader(
-            &mut std::io::Cursor::new(&empty_stsd_with_chunks),
-            &dir.path().join("empty_stsd.mp4"),
-            &files[0],
-        )
-        .is_err()
-    );
+    assert_format_rejection(&empty_stsd_with_chunks, "empty_stsd.mp4");
 
-    // 2. Declared entry_count exceeding stsd box boundary (e.g. 8-byte payload claiming 1 entry,
-    //    or 1 entry payload claiming 2 entries) must fail scan and recovery.
+    // 2. Declared entry_count exceeding stsd box boundary (8-byte payload claiming 1 entry,
+    //    equal-length 1-entry payload claiming 2 entries) and undersized SampleEntry (< 8B payload)
+    //    must fail scan and recovery with format-check errors.
     let mut truncated_stsd_payload = vec![0; 8];
     truncated_stsd_payload[4..8].copy_from_slice(&1u32.to_be_bytes());
     let truncated_stsd = mp4_box(b"stsd", &truncated_stsd_payload);
@@ -901,7 +912,16 @@ fn mp4_validates_stsd_entry_bounds_and_requires_entry_for_nonempty_chunk_tables(
     overcounted_stsd_payload.extend_from_slice(&valid_entry);
     let overcounted_stsd = mp4_box(b"stsd", &overcounted_stsd_payload);
 
-    for (idx, bad_stsd) in [truncated_stsd, overcounted_stsd].into_iter().enumerate() {
+    let short_entry = mp4_box(b"avc1", &[0; 4]);
+    let mut short_entry_stsd_payload = vec![0; 8];
+    short_entry_stsd_payload[4..8].copy_from_slice(&1u32.to_be_bytes());
+    short_entry_stsd_payload.extend_from_slice(&short_entry);
+    let short_entry_stsd = mp4_box(b"stsd", &short_entry_stsd_payload);
+
+    for (idx, bad_stsd) in [truncated_stsd, overcounted_stsd, short_entry_stsd]
+        .into_iter()
+        .enumerate()
+    {
         let bad_mp4 = [
             ftyp.clone(),
             mdat.clone(),
@@ -909,14 +929,10 @@ fn mp4_validates_stsd_entry_bounds_and_requires_entry_for_nonempty_chunk_tables(
         ]
         .concat();
         assert!(scan(&bad_mp4).is_empty());
-        assert!(
-            recover_reader(
-                &mut std::io::Cursor::new(&bad_mp4),
-                &dir.path().join(format!("bad_stsd_{idx}.mp4")),
-                &files[0],
-            )
-            .is_err()
-        );
+        if idx == 1 {
+            assert_eq!(bad_mp4.len(), valid_mp4.len());
+        }
+        assert_format_rejection(&bad_mp4, &format!("bad_stsd_{idx}.mp4"));
     }
 }
 
@@ -968,6 +984,19 @@ fn filtered_unused_scan_keeps_filtered_records_carvable_and_suppresses_selected_
     image[entry2 + 26..entry2 + 28].copy_from_slice(&filtered_cluster.to_le_bytes());
     image[entry2 + 28..entry2 + 32].copy_from_slice(&mp4_len.to_le_bytes());
 
+    // Cluster 14 (heap + 12 * 512): deleted .MP4 record whose bytes on disk are AVIF ->
+    // must fail MP4 brand check and neither claim extents nor appear in MP4-only results.
+    let avif = mp4_box(b"ftyp", b"avif\0\0\0\0avifmif1");
+    let avif_cluster = 14u16;
+    let avif_offset = heap + usize::from(avif_cluster - 2) * 512;
+    image[avif_offset..avif_offset + avif.len()].copy_from_slice(&avif);
+    let entry3 = root + 64;
+    image[entry3..entry3 + 11].copy_from_slice(b"\xe5FAKE   MP4");
+    image[entry3 + 11] = 0x20;
+    image[entry3 + 26..entry3 + 28].copy_from_slice(&avif_cluster.to_le_bytes());
+    image[entry3 + 28..entry3 + 32]
+        .copy_from_slice(&u32::try_from(avif.len()).unwrap().to_le_bytes());
+
     let mut found = Vec::new();
     let len = image.len() as u64;
     scan_unused_reader_filtered(
@@ -990,7 +1019,7 @@ fn filtered_unused_scan_keeps_filtered_records_carvable_and_suppresses_selected_
             "mp4",
             selected_offset as u64,
             mp4.len() as u64,
-            Some("?EPT.MP4".to_owned()),
+            Some("_KEPT.MP4".to_owned()),
         )
     );
     assert_eq!(
@@ -1001,7 +1030,7 @@ fn filtered_unused_scan_keeps_filtered_records_carvable_and_suppresses_selected_
 
 #[test]
 fn nameless_ftyp_records_require_valid_mp4_header_and_brand_for_metadata_recovery() {
-    let make_nonresident_data = |start_cluster: u8, clusters: u8, size: u64| {
+    let make_nonresident_data = |start_cluster: u16, clusters: u8, size: u64| {
         let mut attr = vec![0u8; 72];
         attr[0..4].copy_from_slice(&0x80u32.to_le_bytes());
         attr[4..8].copy_from_slice(&72u32.to_le_bytes());
@@ -1011,22 +1040,40 @@ fn nameless_ftyp_records_require_valid_mp4_header_and_brand_for_metadata_recover
         attr[40..48].copy_from_slice(&(u64::from(clusters) * 512).to_le_bytes());
         attr[48..56].copy_from_slice(&size.to_le_bytes());
         attr[56..64].copy_from_slice(&size.to_le_bytes());
-        attr[64..68].copy_from_slice(&[0x11, clusters, start_cluster, 0x00]);
+        let [lo, hi] = start_cluster.to_le_bytes();
+        attr[64..69].copy_from_slice(&[0x21, clusters, lo, hi, 0x00]);
         attr
     };
-    let make_mft_record = |flags: u16, attr: &[u8]| {
+    let make_mft_record = |record_number: u32, flags: u16, attr: &[u8]| {
         let mut rec = vec![0u8; 1024];
         rec[0..4].copy_from_slice(b"FILE");
         rec[4..6].copy_from_slice(&48u16.to_le_bytes());
         rec[6..8].copy_from_slice(&3u16.to_le_bytes());
+        rec[16..18].copy_from_slice(&1u16.to_le_bytes());
         rec[20..22].copy_from_slice(&56u16.to_le_bytes());
         rec[22..24].copy_from_slice(&flags.to_le_bytes());
-        let used = u32::try_from(56 + attr.len() + 4).unwrap();
-        rec[24..28].copy_from_slice(&used.to_le_bytes());
         rec[28..32].copy_from_slice(&1024u32.to_le_bytes());
-        rec[48..50].copy_from_slice(&1u16.to_le_bytes());
-        rec[56..56 + attr.len()].copy_from_slice(attr);
-        rec[56 + attr.len()..60 + attr.len()].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        rec[44..48].copy_from_slice(&record_number.to_le_bytes());
+        // Resident $STANDARD_INFORMATION (0x10) without $FILE_NAME.
+        let mut at = 56usize;
+        rec[at..at + 4].copy_from_slice(&0x10u32.to_le_bytes());
+        rec[at + 4..at + 8].copy_from_slice(&72u32.to_le_bytes());
+        rec[at + 16..at + 20].copy_from_slice(&48u32.to_le_bytes());
+        rec[at + 20..at + 22].copy_from_slice(&24u16.to_le_bytes());
+        at += 72;
+        rec[at..at + attr.len()].copy_from_slice(attr);
+        at += attr.len();
+        rec[at..at + 4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        let used = u32::try_from(at + 8).unwrap();
+        rec[24..28].copy_from_slice(&used.to_le_bytes());
+        // Preserve original bytes at both 512-byte sector tails and write the USN.
+        let usn = 1u16.to_le_bytes();
+        rec[48..50].copy_from_slice(&usn);
+        for (i, tail) in [510usize, 1022].into_iter().enumerate() {
+            let pair = [rec[tail], rec[tail + 1]];
+            rec[50 + i * 2..52 + i * 2].copy_from_slice(&pair);
+            rec[tail..tail + 2].copy_from_slice(&usn);
+        }
         rec
     };
 
@@ -1044,9 +1091,9 @@ fn nameless_ftyp_records_require_valid_mp4_header_and_brand_for_metadata_recover
 
     // $MFT (record 0) and $Bitmap (record 6) at cluster 8 (offset 4096) and cluster 80.
     let mft_attr = make_nonresident_data(8, 64, 32 * 1024);
-    image[4096..5120].copy_from_slice(&make_mft_record(1, &mft_attr));
+    image[4096..5120].copy_from_slice(&make_mft_record(0, 1, &mft_attr));
     let bitmap_attr = make_nonresident_data(80, 1, 256);
-    image[4096 + 6 * 1024..4096 + 7 * 1024].copy_from_slice(&make_mft_record(1, &bitmap_attr));
+    image[4096 + 6 * 1024..4096 + 7 * 1024].copy_from_slice(&make_mft_record(6, 1, &bitmap_attr));
     // Mark clusters 0..95 occupied, leaving clusters >= 96 free.
     image[80 * 512..80 * 512 + 12].fill(0xff);
 
@@ -1058,28 +1105,52 @@ fn nameless_ftyp_records_require_valid_mp4_header_and_brand_for_metadata_recover
     let mp4 = [ftyp, mdat, minimal_moov(ftyp_len + 8)].concat();
     let mp4_offset = 100usize * 512;
     image[mp4_offset..mp4_offset + mp4.len()].copy_from_slice(&mp4);
-    let mp4_rec = make_mft_record(0, &make_nonresident_data(100, 2, mp4.len() as u64));
+    let mp4_rec = make_mft_record(16, 0, &make_nonresident_data(100, 2, mp4.len() as u64));
     image[4096 + 16 * 1024..4096 + 17 * 1024].copy_from_slice(&mp4_rec);
 
-    // Record 17 (nameless deleted): AVIF image at cluster 120 -> sniff_kind falls back to "mp4",
+    // Record 17 (nameless deleted): AVIF image at cluster 110 -> sniff_kind falls back to "mp4",
     // so exclude_known_files must reject it as MP4 rather than classifying AVIF as MP4.
     let avif = mp4_box(b"ftyp", b"avif\0\0\0\0avifmif1");
-    let avif_offset = 120usize * 512;
+    let avif_offset = 110usize * 512;
     image[avif_offset..avif_offset + avif.len()].copy_from_slice(&avif);
-    let avif_rec = make_mft_record(0, &make_nonresident_data(120, 1, avif.len() as u64));
+    let avif_rec = make_mft_record(17, 0, &make_nonresident_data(110, 1, avif.len() as u64));
     image[4096 + 17 * 1024..4096 + 18 * 1024].copy_from_slice(&avif_rec);
 
-    // Record 18 (nameless deleted): malformed ftyp size (17, not divisible by 4) at cluster 140 ->
+    // Record 18 (nameless deleted): malformed ftyp size (17, not divisible by 4) at cluster 120 ->
     // must likewise be rejected rather than classified as MP4.
     let mut bad_ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isommp41");
     bad_ftyp[0..4].copy_from_slice(&17u32.to_be_bytes());
-    let bad_offset = 140usize * 512;
+    let bad_offset = 120usize * 512;
     image[bad_offset..bad_offset + bad_ftyp.len()].copy_from_slice(&bad_ftyp);
-    let bad_rec = make_mft_record(0, &make_nonresident_data(140, 1, bad_ftyp.len() as u64));
+    let bad_rec = make_mft_record(18, 0, &make_nonresident_data(120, 1, bad_ftyp.len() as u64));
     image[4096 + 18 * 1024..4096 + 19 * 1024].copy_from_slice(&bad_rec);
 
-    let mut found = Vec::new();
     let len = image.len() as u64;
+    // Under ScanMedia::ALL, verify all three nameless MFT records reach metadata classification:
+    // record 16 is classified as MetadataChecked "mp4", while AVIF and malformed ftyp stay Unverified "bin".
+    let mut all_found = Vec::new();
+    scan_unused_reader_filtered(
+        &mut std::io::Cursor::new(&image),
+        len,
+        ScanMedia::ALL,
+        &AtomicBool::new(false),
+        |event| {
+            if let Event::Found(file) = event {
+                all_found.push((file.kind, file.offset, file.validation));
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        all_found,
+        vec![
+            ("mp4", mp4_offset as u64, Validation::MetadataChecked),
+            ("bin", avif_offset as u64, Validation::Unverified),
+            ("bin", bad_offset as u64, Validation::Unverified),
+        ]
+    );
+
+    let mut found = Vec::new();
     scan_unused_reader_filtered(
         &mut std::io::Cursor::new(&image),
         len,
@@ -1107,4 +1178,218 @@ fn nameless_ftyp_records_require_valid_mp4_header_and_brand_for_metadata_recover
     let out = dir.path().join("recovered.mp4");
     recover_reader(&mut std::io::Cursor::new(&image), &out, &found[0]).unwrap();
     assert_eq!(std::fs::read(out).unwrap(), mp4);
+}
+
+#[test]
+fn mp4_rejects_chunk_offset_in_free_box_between_mdats_and_duplicate_chunk_tables() {
+    let ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isommp41");
+    let mdat1 = mp4_box(b"mdat", b"first-media-chunk");
+    let free_box = mp4_box(b"free", b"padding-between-mdats");
+    let mdat2 = mp4_box(b"mdat", b"second-media-chunk");
+
+    let mdat1_payload = u32::try_from(ftyp.len() + 8).unwrap();
+    let free_payload = u32::try_from(ftyp.len() + mdat1.len() + 8).unwrap();
+    let mdat2_payload = u32::try_from(ftyp.len() + mdat1.len() + free_box.len() + 8).unwrap();
+
+    let make_stco = |offsets: &[u32]| {
+        let mut payload = vec![0; 8 + offsets.len() * 4];
+        payload[4..8].copy_from_slice(&u32::try_from(offsets.len()).unwrap().to_be_bytes());
+        for (idx, off) in offsets.iter().enumerate() {
+            payload[8 + idx * 4..12 + idx * 4].copy_from_slice(&off.to_be_bytes());
+        }
+        mp4_box(b"stco", &payload)
+    };
+    let make_moov = |stbl_children: Vec<u8>| {
+        let mvhd = mp4_box(b"mvhd", &[0; 100]);
+        let tkhd = mp4_box(b"tkhd", &[0; 84]);
+        let mdhd = mp4_box(b"mdhd", &[0; 24]);
+        let hdlr = mp4_box(b"hdlr", &[0; 24]);
+        let sample_entry = mp4_box(b"avc1", &[0; 8]);
+        let mut stsd_payload = vec![0; 8];
+        stsd_payload[4..8].copy_from_slice(&1u32.to_be_bytes());
+        stsd_payload.extend_from_slice(&sample_entry);
+        let stsd = mp4_box(b"stsd", &stsd_payload);
+        let stbl = mp4_box(b"stbl", &[stsd, stbl_children].concat());
+        let minf = mp4_box(b"minf", &stbl);
+        let mdia = mp4_box(b"mdia", &[mdhd, hdlr, minf].concat());
+        let trak = mp4_box(b"trak", &[tkhd, mdia].concat());
+        mp4_box(b"moov", &[mvhd, trak].concat())
+    };
+
+    let scan = |bytes: &[u8]| {
+        let mut found = Vec::new();
+        scan_reader(
+            &mut std::io::Cursor::new(bytes),
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Found(file) = event {
+                    found.push(file);
+                }
+            },
+        )
+        .unwrap();
+        found
+    };
+
+    // Valid: both offsets fall inside mdat1 and mdat2 payloads.
+    let ok_mp4 = [
+        ftyp.clone(),
+        mdat1.clone(),
+        free_box.clone(),
+        mdat2.clone(),
+        make_moov(make_stco(&[mdat1_payload, mdat2_payload])),
+    ]
+    .concat();
+    assert_eq!(scan(&ok_mp4).len(), 1);
+
+    // Invalid: middle offset falls inside the free box between mdat1 and mdat2.
+    let bad_mid_free = [
+        ftyp.clone(),
+        mdat1.clone(),
+        free_box.clone(),
+        mdat2.clone(),
+        make_moov(make_stco(&[mdat1_payload, free_payload, mdat2_payload])),
+    ]
+    .concat();
+    assert!(scan(&bad_mid_free).is_empty());
+
+    // Invalid: duplicate chunk tables (two stco boxes or stco + co64).
+    let stco_one = make_stco(&[mdat1_payload]);
+    let mut co64_payload = vec![0; 16];
+    co64_payload[4..8].copy_from_slice(&1u32.to_be_bytes());
+    co64_payload[8..16].copy_from_slice(&u64::from(mdat2_payload).to_be_bytes());
+    let co64_one = mp4_box(b"co64", &co64_payload);
+
+    for dup_tables in [
+        [stco_one.clone(), stco_one.clone()].concat(),
+        [stco_one, co64_one].concat(),
+    ] {
+        let dup_mp4 = [
+            ftyp.clone(),
+            mdat1.clone(),
+            free_box.clone(),
+            mdat2.clone(),
+            make_moov(dup_tables),
+        ]
+        .concat();
+        assert!(scan(&dup_mp4).is_empty());
+    }
+}
+
+#[test]
+fn mp4_allows_eight_unknown_extension_boxes_before_known_box_and_stops_at_nine() {
+    let ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isommp41");
+    let ext = mp4_box(b"Xtra", b"ext");
+    let mdat = mp4_box(b"mdat", b"video-frame-bytes");
+    let udta = mp4_box(b"udta", b"tail");
+    let ftyp_len = u32::try_from(ftyp.len()).unwrap();
+    let base_mp4 = [ftyp, mdat, minimal_moov(ftyp_len + 8)].concat();
+
+    let scan = |bytes: &[u8]| {
+        let mut found = Vec::new();
+        scan_reader(
+            &mut std::io::Cursor::new(bytes),
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Found(file) = event {
+                    found.push(file);
+                }
+            },
+        )
+        .unwrap();
+        found
+    };
+
+    // Exactly 8 unknown extension boxes followed by known udta box -> all included.
+    let mut eight_ext = base_mp4.clone();
+    for _ in 0..8 {
+        eight_ext.extend_from_slice(&ext);
+    }
+    eight_ext.extend_from_slice(&udta);
+    let files = scan(&eight_ext);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].size, eight_ext.len() as u64);
+
+    // 9 unknown extension boxes followed by udta -> exceeds MAX_UNKNOWN_MP4_BOXES, stops at base_mp4.
+    let mut nine_ext = base_mp4.clone();
+    for _ in 0..9 {
+        nine_ext.extend_from_slice(&ext);
+    }
+    nine_ext.extend_from_slice(&udta);
+    let files = scan(&nine_ext);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].size, base_mp4.len() as u64);
+}
+
+#[test]
+fn rejected_candidate_does_not_suppress_inner_allowed_files() {
+    let pdf = b"%PDF-1.7\nhello\n%%EOF";
+
+    // Build a minimal stored ZIP whose payload contains a PDF. Under DOCUMENTS-only
+    // scanning, the outer ZIP is classified as "zip" (Archives -> rejected) and must
+    // not set skip_until and suppress finding the embedded PDF.
+    let name = b"note.bin";
+    let mut crc_hasher = crc32fast::Hasher::new();
+    crc_hasher.update(pdf);
+    let crc = crc_hasher.finalize();
+    let pdf_len = u32::try_from(pdf.len()).unwrap();
+    let name_len = u16::try_from(name.len()).unwrap();
+
+    let mut zip = Vec::new();
+    zip.extend_from_slice(b"PK\x03\x04");
+    zip.extend_from_slice(&20u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&crc.to_le_bytes());
+    zip.extend_from_slice(&pdf_len.to_le_bytes());
+    zip.extend_from_slice(&pdf_len.to_le_bytes());
+    zip.extend_from_slice(&name_len.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(name);
+    let pdf_offset = zip.len() as u64;
+    zip.extend_from_slice(pdf);
+    let cd_offset = u32::try_from(zip.len()).unwrap();
+    zip.extend_from_slice(b"PK\x01\x02");
+    zip.extend_from_slice(&20u16.to_le_bytes());
+    zip.extend_from_slice(&20u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&crc.to_le_bytes());
+    zip.extend_from_slice(&pdf_len.to_le_bytes());
+    zip.extend_from_slice(&pdf_len.to_le_bytes());
+    zip.extend_from_slice(&name_len.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u32.to_le_bytes());
+    zip.extend_from_slice(&0u32.to_le_bytes());
+    zip.extend_from_slice(name);
+    let cd_size = u32::try_from(zip.len()).unwrap() - cd_offset;
+    zip.extend_from_slice(b"PK\x05\x06");
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+    zip.extend_from_slice(&1u16.to_le_bytes());
+    zip.extend_from_slice(&1u16.to_le_bytes());
+    zip.extend_from_slice(&cd_size.to_le_bytes());
+    zip.extend_from_slice(&cd_offset.to_le_bytes());
+    zip.extend_from_slice(&0u16.to_le_bytes());
+
+    let mut found = Vec::new();
+    scan_reader_filtered(
+        &mut std::io::Cursor::new(&zip),
+        ScanMedia::from_bits(ScanMedia::DOCUMENTS),
+        &AtomicBool::new(false),
+        |event| {
+            if let Event::Found(file) = event {
+                found.push((file.kind, file.offset));
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(found, vec![("pdf", pdf_offset)]);
 }

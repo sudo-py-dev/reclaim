@@ -2434,4 +2434,33 @@ fn toggling_scan_media_or_starting_scan_is_blocked_while_update_is_installing() 
     // Invoking scan directly while installing must not start a scan.
     ui.invoke_scan();
     assert!(!state.borrow().busy);
+
+    // Recovery is also disabled during installation and restored once it ends.
+    {
+        let mut s = state.borrow_mut();
+        s.results.push(Found {
+            offset: 0,
+            size: 128,
+            kind: "mp4",
+            selected: true,
+            validation: reclaim::Validation::StructureChecked,
+            original_name: None,
+            resident_data: None,
+            ntfs: None,
+            extents: None,
+        });
+        s.sync_ui(&ui);
+    }
+    assert!(!ui.get_can_recover());
+    ui.invoke_recover();
+    assert!(!state.borrow().exporting);
+
+    {
+        let mut s = state.borrow_mut();
+        s.update_installing = false;
+        ui.set_update_installing(false);
+        s.sync_ui(&ui);
+    }
+    assert!(ui.get_can_scan());
+    assert!(ui.get_can_recover());
 }

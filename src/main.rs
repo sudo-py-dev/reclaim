@@ -512,7 +512,7 @@ impl Reclaim {
         let Some(source) = self.scanned_source.clone() else {
             return;
         };
-        if self.exporting {
+        if self.exporting || self.update_installing {
             return;
         }
         self.saved_folder = None;
@@ -984,7 +984,7 @@ impl Reclaim {
                     .is_none_or(drives::Drive::scannable),
         );
         // While recovering, the same button stops the recovery.
-        ui.set_can_recover(self.exporting || selected > 0);
+        ui.set_can_recover(self.exporting || (!installing && selected > 0));
         ui.set_recovering(self.exporting);
         ui.set_recovery_status(i18n::t(&self.recovery_status).into());
         ui.set_can_open_saved_folder(!self.exporting && self.saved_folder.is_some());
@@ -1574,10 +1574,13 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
         s.filter = ui.get_query().to_string();
         s.category = usize::try_from(ui.get_category()).unwrap_or(0);
     });
-    action!(on_recover, |s: &mut Reclaim, _: &AppWindow| {
+    action!(on_recover, |s: &mut Reclaim, ui: &AppWindow| {
         // Recovery may start while a scan runs; a second press stops it.
         if s.exporting {
             s.stop_recovery();
+            return;
+        }
+        if s.update_installing || ui.get_update_installing() {
             return;
         }
         s.choose_recovery_folder();
@@ -1586,12 +1589,16 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
     // drive, or drop it.
     action!(
         on_choose_another_destination,
-        |s: &mut Reclaim, _: &AppWindow| {
-            s.choose_recovery_folder();
+        |s: &mut Reclaim, ui: &AppWindow| {
+            if !s.update_installing && !ui.get_update_installing() {
+                s.choose_recovery_folder();
+            }
         }
     );
-    action!(on_save_here_anyway, |s: &mut Reclaim, _: &AppWindow| {
-        s.save_to_unconfirmed_destination();
+    action!(on_save_here_anyway, |s: &mut Reclaim, ui: &AppWindow| {
+        if !s.update_installing && !ui.get_update_installing() {
+            s.save_to_unconfirmed_destination();
+        }
     });
     action!(on_cancel_destination, |s: &mut Reclaim, _: &AppWindow| {
         s.destination_review = None;

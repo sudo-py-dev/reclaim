@@ -1137,17 +1137,17 @@ export component AppWindow inherits Window {
                     Divider {}
                     VerticalLayout { spacing: 6px;
                         Row { spacing: 6px;
-                            MediaToggle { label: Strings.all-files; checked: root.scan-all; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(0); } }
-                            MediaToggle { label: Strings.pictures; checked: root.scan-pictures; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(1); } }
-                            MediaToggle { label: Strings.documents; checked: root.scan-documents; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(2); } }
-                            MediaToggle { label: Strings.archives; checked: root.scan-archives; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(3); } }
+                            MediaToggle { label: Strings.all-files; checked: root.scan-all; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(0); } }
+                            MediaToggle { label: Strings.pictures; checked: root.scan-pictures; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(1); } }
+                            MediaToggle { label: Strings.documents; checked: root.scan-documents; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(2); } }
+                            MediaToggle { label: Strings.archives; checked: root.scan-archives; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(3); } }
                         }
                         Row { spacing: 6px;
-                            MediaToggle { label: Strings.audio; checked: root.scan-audio; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(4); } }
-                            MediaToggle { label: Strings.video; checked: root.scan-video; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(5); } }
-                            MediaToggle { label: Strings.mp4-only; checked: root.scan-mp4; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(8); } }
-                            MediaToggle { label: Strings.applications; checked: root.scan-applications; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(6); } }
-                            MediaToggle { label: Strings.icons; checked: root.scan-icons; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(7); } }
+                            MediaToggle { label: Strings.audio; checked: root.scan-audio; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(4); } }
+                            MediaToggle { label: Strings.video; checked: root.scan-video; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(5); } }
+                            MediaToggle { label: Strings.mp4-only; checked: root.scan-mp4; enabled: !root.busy && !root.recovering && !root.update-installing; toggled => { root.toggle-scan-media(8); } }
+                            MediaToggle { label: Strings.applications; checked: root.scan-applications; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(6); } }
+                            MediaToggle { label: Strings.icons; checked: root.scan-icons; enabled: !root.busy && !root.recovering && !root.update-installing && !root.scan-mp4; toggled => { root.toggle-scan-media(7); } }
                         }
                     }
                     if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : HorizontalLayout { spacing: 8px;

@@ -707,7 +707,7 @@ fn stale_tar_record_does_not_claim_extents() {
             }],
             indirect: None,
         };
-        exclude_known_files(&mut Cursor::new(archive), &mut plan);
+        exclude_known_files(&mut Cursor::new(archive), &mut plan, crate::ScanMedia::ALL);
         assert_eq!(plan.ranges, [(0, block)]);
         assert_eq!(plan.files[0].validation, crate::Validation::Unverified);
     }
