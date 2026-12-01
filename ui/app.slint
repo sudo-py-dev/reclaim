@@ -55,9 +55,11 @@ export global Strings {
     in-out property <string> video: "Video";
     in-out property <string> applications: "Applications";
     in-out property <string> icons: "Icons";
+    in-out property <string> mp4-only: "MP4 only";
     in-out property <string> select-all: "Select all";
     in-out property <string> choose-a-source: "Choose a source";
     in-out property <string> choose-a-source-above: "Choose a source above to start scanning.";
+    in-out property <string> select-file-type-to-scan: "Select at least one file type to start scanning.";
     in-out property <string> scan-stopped-before-finding: "The scan stopped before finding any files. See the details below.";
     in-out property <string> minimize: "Minimize";
     in-out property <string> maximize: "Maximize";
@@ -882,6 +884,7 @@ export component AppWindow inherits Window {
     in property <bool> scan-applications: true;
     in property <bool> scan-icons: true;
     in property <bool> scan-mp4: false;
+    private property <bool> no-scan-media: !root.scan-mp4 && !root.scan-pictures && !root.scan-documents && !root.scan-archives && !root.scan-audio && !root.scan-video && !root.scan-applications && !root.scan-icons;
     callback toggle-scan-media(int);
     in property <bool> can-recover;
     // Recovery runs on its own, also while a scan continues.
@@ -1123,7 +1126,10 @@ export component AppWindow inherits Window {
                             }
                             if root.has-source : Label { text: root.source; color: Palette.muted; font-size: 12px; overflow: elide; }
                             // Why Start scanning is unavailable, next to it.
-                            if !root.has-source : scan-hint := Label { text: Strings.choose-a-source-above; color: Palette.secondary; font-size: 13px; wrap: word-wrap; }
+                            if !root.has-source || root.no-scan-media : scan-hint := Label {
+                                text: !root.has-source ? Strings.choose-a-source-above : Strings.select-file-type-to-scan;
+                                color: Palette.secondary; font-size: 13px; wrap: word-wrap;
+                            }
                         }
                         Action { height: 40px; text: Strings.quick-check; enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
                         Action { height: 40px; text: Strings.start-scanning; icon: @image-url("icons/search.svg"); primary: true; enabled: root.can-scan; clicked => { root.scan(); } }
@@ -1131,17 +1137,17 @@ export component AppWindow inherits Window {
                     Divider {}
                     VerticalLayout { spacing: 6px;
                         Row { spacing: 6px;
-                            MediaToggle { label: Strings.all-files; checked: root.scan-all; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(0); } }
-                            MediaToggle { label: Strings.pictures; checked: root.scan-pictures; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(1); } }
-                            MediaToggle { label: Strings.documents; checked: root.scan-documents; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(2); } }
-                            MediaToggle { label: Strings.archives; checked: root.scan-archives; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(3); } }
+                            MediaToggle { label: Strings.all-files; checked: root.scan-all; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(0); } }
+                            MediaToggle { label: Strings.pictures; checked: root.scan-pictures; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(1); } }
+                            MediaToggle { label: Strings.documents; checked: root.scan-documents; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(2); } }
+                            MediaToggle { label: Strings.archives; checked: root.scan-archives; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(3); } }
                         }
                         Row { spacing: 6px;
-                            MediaToggle { label: Strings.audio; checked: root.scan-audio; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(4); } }
-                            MediaToggle { label: Strings.video; checked: root.scan-video; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(5); } }
-                            MediaToggle { width: 76px; horizontal-stretch: 0; label: "MP4"; checked: root.scan-mp4; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(8); } }
-                            MediaToggle { label: Strings.applications; checked: root.scan-applications; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(6); } }
-                            MediaToggle { label: Strings.icons; checked: root.scan-icons; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(7); } }
+                            MediaToggle { label: Strings.audio; checked: root.scan-audio; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(4); } }
+                            MediaToggle { label: Strings.video; checked: root.scan-video; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(5); } }
+                            MediaToggle { label: Strings.mp4-only; checked: root.scan-mp4; enabled: !root.busy && !root.recovering; toggled => { root.toggle-scan-media(8); } }
+                            MediaToggle { label: Strings.applications; checked: root.scan-applications; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(6); } }
+                            MediaToggle { label: Strings.icons; checked: root.scan-icons; enabled: !root.busy && !root.recovering && !root.scan-mp4; toggled => { root.toggle-scan-media(7); } }
                         }
                     }
                     if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : HorizontalLayout { spacing: 8px;

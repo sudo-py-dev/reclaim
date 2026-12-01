@@ -2344,3 +2344,94 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
     assert!(ui.get_sector_compare().is_empty());
     ui.hide().unwrap();
 }
+
+#[test]
+fn scan_hint_explains_missing_source_or_empty_media_selection() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            renderer_name: Some("software".into()),
+            ..Default::default()
+        },
+    )))
+    .ok();
+    let ui = AppWindow::new().unwrap();
+    ui.show().unwrap();
+    ui.window().set_size(slint::PhysicalSize::new(900, 640));
+    let mut state = Reclaim::default();
+    state.sync_ui(&ui);
+
+    // Without a source, show the source-selection hint.
+    assert!(!ui.get_can_scan());
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &ui,
+            "Choose a source above to start scanning.",
+        )
+        .next()
+        .is_some()
+    );
+
+    // With a source selected and no media types selected, show the file-type hint.
+    state.source = Some("/sample/disk.img".into());
+    state.scan_media = reclaim::ScanMedia::NONE;
+    state.sync_ui(&ui);
+    assert!(!ui.get_can_scan());
+    ui.window().take_snapshot().unwrap();
+    layout_checks::assert_controls_clear(&ui, (900., 640.), "empty scan media hint");
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &ui,
+            "Select at least one file type to start scanning.",
+        )
+        .next()
+        .is_some()
+    );
+
+    // Re-enabling a file type hides the hint and enables Start scanning.
+    state.scan_media = reclaim::ScanMedia::from_bits(reclaim::ScanMedia::PICTURES);
+    state.sync_ui(&ui);
+    assert!(ui.get_can_scan());
+    assert!(
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            &ui,
+            "Select at least one file type to start scanning.",
+        )
+        .next()
+        .is_none()
+    );
+    ui.hide().unwrap();
+}
+
+#[test]
+fn toggling_scan_media_or_starting_scan_is_blocked_while_update_is_installing() {
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions {
+            renderer_name: Some("software".into()),
+            ..Default::default()
+        },
+    )))
+    .ok();
+    let ui = AppWindow::new().unwrap();
+    let state = Rc::new(RefCell::new(Reclaim::default()));
+    register_source_actions(&ui, &state);
+    {
+        let mut s = state.borrow_mut();
+        s.source = Some("/sample/disk.img".into());
+        s.sync_ui(&ui);
+        assert!(ui.get_can_scan());
+
+        // Enter update installation without waiting for the 100 ms poll timer.
+        s.update_installing = true;
+        s.sync_ui(&ui);
+    }
+    assert!(!ui.get_can_scan());
+
+    // Toggling a category while installing must not re-enable scanning or change filters.
+    ui.invoke_toggle_scan_media(1);
+    assert!(!ui.get_can_scan());
+    assert!(state.borrow().scan_media.is_all());
+
+    // Invoking scan directly while installing must not start a scan.
+    ui.invoke_scan();
+    assert!(!state.borrow().busy);
+}

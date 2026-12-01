@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "partition array checksum mismatch",
   "short disk GUID": "short disk GUID",
   "invalid disk GUID": "invalid disk GUID",
-  "unknown logical sector size": "unknown logical sector size"
+  "unknown logical sector size": "unknown logical sector size",
+  "MP4 only": "MP4 only",
+  "Select at least one file type to start scanning.": "Select at least one file type to start scanning."
 }

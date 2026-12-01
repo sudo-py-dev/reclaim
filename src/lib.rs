@@ -51,19 +51,31 @@ pub fn category_index(kind: &str) -> usize {
 }
 
 /// Pre-scan filter selecting which file categories (or MP4 only) to search for.
-/// Bit `i` (`1..FILE_CATEGORIES.len()`) corresponds to `FILE_CATEGORIES[i]`;
-/// bit `0` selects MP4 videos specifically.
+/// Bit `i` (`1..FILE_CATEGORIES.len()`) corresponds to `FILE_CATEGORIES[i]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScanMedia(u8);
+pub struct ScanMedia {
+    categories: u8,
+    mp4_only: bool,
+}
 
 impl ScanMedia {
-    /// Search all categories, including uncategorized filesystem-metadata files.
-    pub const ALL: Self = Self(0b1111_1110);
-    /// Search strictly for MP4 video files.
-    pub const MP4_ONLY: Self = Self(Self::MP4);
-    pub const NONE: Self = Self(0);
+    const ALL_CATEGORIES: u8 = 0b1111_1110;
 
-    pub const MP4: u8 = 1 << 0;
+    /// Search all categories, including uncategorized filesystem-metadata files.
+    pub const ALL: Self = Self {
+        categories: Self::ALL_CATEGORIES,
+        mp4_only: false,
+    };
+    /// Search strictly for MP4 video files while preserving category choices.
+    pub const MP4_ONLY: Self = Self {
+        categories: Self::ALL_CATEGORIES,
+        mp4_only: true,
+    };
+    pub const NONE: Self = Self {
+        categories: 0,
+        mp4_only: false,
+    };
+
     pub const PICTURES: u8 = 1 << 1;
     pub const DOCUMENTS: u8 = 1 << 2;
     pub const ARCHIVES: u8 = 1 << 3;
@@ -73,55 +85,53 @@ impl ScanMedia {
     pub const ICONS: u8 = 1 << 7;
 
     pub const fn from_bits(bits: u8) -> Self {
-        Self(bits)
-    }
-
-    pub const fn bits(self) -> u8 {
-        self.0
+        Self {
+            categories: bits & Self::ALL_CATEGORIES,
+            mp4_only: false,
+        }
     }
 
     pub const fn is_all(self) -> bool {
-        (self.0 & Self::ALL.0) == Self::ALL.0
+        !self.mp4_only && self.categories == Self::ALL_CATEGORIES
     }
 
     pub const fn is_empty(self) -> bool {
-        self.0 == 0
+        !self.mp4_only && self.categories == 0
     }
 
     pub const fn is_mp4_only(self) -> bool {
-        self.0 == Self::MP4
-    }
-
-    pub const fn is_mp4_selected(self) -> bool {
-        (self.0 & Self::MP4) != 0
+        self.mp4_only
     }
 
     pub const fn contains_category(self, category: usize) -> bool {
+        if self.mp4_only {
+            return false;
+        }
         match category {
             0 => self.is_all(),
-            8 => self.is_mp4_selected(),
-            1..=7 => (self.0 & (1u8 << category)) != 0,
+            1..=7 => (self.categories & (1u8 << category)) != 0,
             _ => false,
         }
     }
 
+    pub fn toggle_mp4_only(&mut self) {
+        self.mp4_only = !self.mp4_only;
+    }
+
     pub fn toggle_category(&mut self, category: usize) {
         match category {
-            0 => *self = if self.is_all() { Self::NONE } else { Self::ALL },
-            8 => {
-                if self.is_mp4_only() {
-                    *self = Self::ALL;
-                } else if self.is_mp4_selected() {
-                    self.0 &= !Self::MP4;
+            0 => {
+                self.mp4_only = false;
+                self.categories = if self.categories == Self::ALL_CATEGORIES {
+                    0
                 } else {
-                    *self = Self::MP4_ONLY;
-                }
+                    Self::ALL_CATEGORIES
+                };
             }
+            8 => self.toggle_mp4_only(),
             1..=7 => {
-                self.0 ^= 1u8 << category;
-                if category == 5 && (self.0 & Self::VIDEO) != 0 {
-                    self.0 &= !Self::MP4;
-                }
+                self.mp4_only = false;
+                self.categories ^= 1u8 << category;
             }
             _ => {}
         }
@@ -129,23 +139,26 @@ impl ScanMedia {
 
     /// Whether a final classified file `kind` matches this filter.
     pub fn allows_kind(self, kind: &str) -> bool {
+        if self.mp4_only {
+            return kind == "mp4";
+        }
         if self.is_all() {
             return true;
         }
-        if kind == "mp4" && self.is_mp4_selected() {
-            return true;
-        }
         let category = category_index(kind);
-        category != 0 && self.contains_category(category)
+        category != 0 && (self.categories & (1u8 << category)) != 0
     }
 
     /// Whether a raw carving signature `ext` can yield a selected category.
     pub(crate) fn allows_signature(self, ext: &str, peek: &[u8]) -> bool {
+        if self.mp4_only {
+            return ext == "mp4";
+        }
         if self.is_all() {
             return true;
         }
         let mask = match ext {
-            "mp4" => Self::VIDEO | Self::MP4,
+            "mp4" => Self::VIDEO,
             "riff" => match peek.get(8..12) {
                 Some(b"WEBP") => Self::PICTURES,
                 Some(b"WAVE") => Self::AUDIO,
@@ -167,13 +180,28 @@ impl ScanMedia {
                 1u8 << category
             }
         };
-        (self.0 & mask) != 0
+        (self.categories & mask) != 0
     }
 }
 
 impl Default for ScanMedia {
     fn default() -> Self {
         Self::ALL
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScanMode {
+    pub(crate) media: ScanMedia,
+    pub(crate) sector_aligned: bool,
+}
+
+impl ScanMode {
+    pub(crate) const fn all_bytes() -> Self {
+        Self {
+            media: ScanMedia::ALL,
+            sector_aligned: false,
+        }
     }
 }
 
@@ -504,11 +532,10 @@ fn detect_format_for(bytes: &[u8], media: ScanMedia) -> Option<&'static Format> 
         }
     }
     if media.allows_signature("mp4", bytes)
-        && bytes.get(4..8) == Some(b"ftyp".as_slice())
-        && {
-            let size = bytes::u32_be(bytes, 0);
-            (16..=4096).contains(&size) && size.is_multiple_of(4)
-        }
+        && let Some((header_len, total_size)) = ftyp_box_bounds(bytes)
+        && bytes
+            .get(header_len..to_usize(total_size))
+            .is_none_or(large::is_mp4_brand)
     {
         Some(&MP4_FORMAT)
     } else if media.allows_signature("tar", bytes)
@@ -892,6 +919,19 @@ fn valid_zip(bytes: &[u8], eocd: usize) -> bool {
 /// The file type a file's first bytes announce, from the carving signatures
 /// plus the ISO media (MP4, MOV, HEIC) and Matroska headers. `None` when the
 /// bytes carry no known signature.
+pub(crate) fn ftyp_box_bounds(bytes: &[u8]) -> Option<(usize, u64)> {
+    if bytes.get(4..8) != Some(b"ftyp".as_slice()) {
+        return None;
+    }
+    let (header_len, total_size) = match bytes::u32_be(bytes, 0) {
+        1 if bytes.len() >= 16 => (16usize, bytes::u64_be(bytes, 8)),
+        1 => return None,
+        size => (8usize, u64::from(size)),
+    };
+    let payload_len = total_size.checked_sub(header_len as u64)?;
+    ((8..=large::MAX_FTYP as u64).contains(&payload_len) && payload_len.is_multiple_of(4))
+        .then_some((header_len, total_size))
+}
 pub(crate) fn sniff_kind(head: &[u8]) -> Option<&'static str> {
     if formats::tar_entry_size(head).is_some() {
         return Some("tar");
@@ -1081,15 +1121,19 @@ pub fn scan(path: &Path, cancel: &AtomicBool, event: impl FnMut(Event)) -> io::R
 /// Search only free allocation clusters in a supported formatted volume.
 /// Filesystem metadata is read to establish the map. Unsupported maps fail
 /// without falling back to occupied-space carving.
+const SCAN_BUFFER: usize = 4 * 1024 * 1024;
+
 pub fn scan_unused_reader(
     input: &mut (impl Read + Seek),
     total: u64,
     cancel: &AtomicBool,
     event: impl FnMut(Event),
 ) -> io::Result<()> {
-    scan_unused_reader_filtered(input, total, ScanMedia::ALL, cancel, event)
+    allocation::scan_filtered(input, total, ScanMode::all_bytes(), cancel, event)
 }
 
+/// Fast unused-space scan filtered by `media`. Steps across 512-byte sectors,
+/// since OS-allocated files on formatted volumes begin on cluster boundaries.
 pub fn scan_unused_reader_filtered(
     input: &mut (impl Read + Seek),
     total: u64,
@@ -1100,7 +1144,11 @@ pub fn scan_unused_reader_filtered(
     if media.is_empty() {
         return Ok(());
     }
-    allocation::scan_filtered(input, total, media, cancel, event)
+    let mode = ScanMode {
+        media,
+        sector_aligned: true,
+    };
+    allocation::scan_filtered(input, total, mode, cancel, event)
 }
 
 pub fn scan_reader_filtered(
@@ -1109,7 +1157,11 @@ pub fn scan_reader_filtered(
     cancel: &AtomicBool,
     event: impl FnMut(Event),
 ) -> io::Result<()> {
-    scan_reader_with_media(file, cancel, event, 1024 * 1024, None, media)
+    let mode = ScanMode {
+        media,
+        sector_aligned: false,
+    };
+    scan_reader_with_mode(file, cancel, event, SCAN_BUFFER, None, mode)
 }
 
 pub fn scan_reader(
@@ -1126,32 +1178,31 @@ pub(crate) fn scan_reader_with_buffer(
     event: impl FnMut(Event),
     buffer_size: usize,
 ) -> io::Result<()> {
-    scan_reader_with_filter(file, cancel, event, buffer_size, None)
+    scan_reader_with_mode(
+        file,
+        cancel,
+        event,
+        buffer_size,
+        None,
+        ScanMode::all_bytes(),
+    )
 }
 
-pub(crate) fn scan_reader_with_filter(
-    file: &mut (impl Read + Seek),
-    cancel: &AtomicBool,
-    event: impl FnMut(Event),
-    buffer_size: usize,
-    readable: Option<&dyn Fn(u64, u64) -> bool>,
-) -> io::Result<()> {
-    scan_reader_with_media(file, cancel, event, buffer_size, readable, ScanMedia::ALL)
-}
-
-pub(crate) fn scan_reader_with_media(
+pub(crate) fn scan_reader_with_mode(
     file: &mut (impl Read + Seek),
     cancel: &AtomicBool,
     mut event: impl FnMut(Event),
     buffer_size: usize,
     readable: Option<&dyn Fn(u64, u64) -> bool>,
-    media: ScanMedia,
+    mode: ScanMode,
 ) -> io::Result<()> {
+    let media = mode.media;
+    let sector_aligned = mode.sector_aligned;
     if media.is_empty() {
         return Ok(());
     }
     file.seek(SeekFrom::Start(0))?;
-    let mut buffer = vec![0; buffer_size.clamp(262, 1024 * 1024)];
+    let mut buffer = vec![0; buffer_size.clamp(262, SCAN_BUFFER)];
     let mut carry = Vec::new();
     let signature_length = FORMATS
         .iter()
@@ -1159,6 +1210,8 @@ pub(crate) fn scan_reader_with_media(
         .max()
         .unwrap_or(1)
         .max(262);
+    let step = if sector_aligned { 512usize } else { 1 };
+    let min_tail = if sector_aligned { 512usize } else { signature_length };
     let mut base = 0u64;
     let mut skip_until = 0u64;
     let mut resident_bytes = 0usize;
@@ -1170,17 +1223,31 @@ pub(crate) fn scan_reader_with_media(
         let n = read_chunk(file, &mut buffer, cancel)?;
         carry.extend_from_slice(&buffer[..n]);
         let mut i = 0;
-        while (n == 0 && i < carry.len()) || i + signature_length <= carry.len() {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(());
-            }
+        while (n == 0 && i < carry.len()) || i + min_tail <= carry.len() {
             if base + (i as u64) < skip_until {
-                i = to_usize((skip_until - base).min(carry.len() as u64));
+                if sector_aligned {
+                    let target = skip_until.next_multiple_of(512);
+                    let advance = target.saturating_sub(base);
+                    let aligned_len = carry.len() - carry.len() % 512;
+                    if advance > aligned_len as u64 {
+                        i = if n == 0 { carry.len() } else { aligned_len };
+                        break;
+                    }
+                    i = to_usize(advance);
+                } else {
+                    i = to_usize((skip_until - base).min(carry.len() as u64));
+                }
                 continue;
             }
-            // Empty disk regions are common. Only ICO and MP4 begin with zero bytes;
-            // retain the last three zeros so an ICO or MP4 spanning the run survives.
-            if carry[i..].starts_with(&[0; 16]) {
+            if sector_aligned {
+                // No supported file format or NTFS record begins with 8 zero bytes.
+                if carry.get(i..i + 8) == Some([0; 8].as_slice()) {
+                    i += 512;
+                    continue;
+                }
+            } else if carry[i..].starts_with(&[0; 16]) {
+                // Empty disk regions are common. Only ICO and MP4 begin with zero bytes;
+                // retain the last three zeros so an ICO or MP4 spanning the run survives.
                 let zeros = carry[i..]
                     .iter()
                     .position(|b| *b != 0)
@@ -1189,11 +1256,14 @@ pub(crate) fn scan_reader_with_media(
                 continue;
             }
             let offset = base + i as u64;
-            if i.is_multiple_of(64 * 1024)
-                && last_progress.elapsed() >= std::time::Duration::from_millis(250)
-            {
-                event(Event::Progress(offset));
-                last_progress = std::time::Instant::now();
+            if i.is_multiple_of(64 * 1024) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                if last_progress.elapsed() >= std::time::Duration::from_millis(250) {
+                    event(Event::Progress(offset));
+                    last_progress = std::time::Instant::now();
+                }
             }
             if offset.is_multiple_of(512) && carry[i..].starts_with(b"FILE") {
                 let position = file.stream_position()?;
@@ -1399,10 +1469,11 @@ pub(crate) fn scan_reader_with_media(
                     }
                 }
             }
-            i += 1;
+            i += step;
         }
-        carry.drain(..i);
-        base += i as u64;
+        let drained = i.min(carry.len());
+        carry.drain(..drained);
+        base += drained as u64;
         event(Event::Progress(base));
         if n == 0 {
             break;

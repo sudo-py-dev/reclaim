@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "סכום הביקורת של טבלת המחיצות אינו תואם",
   "short disk GUID": "מזהה ה־GUID של הדיסק קצר מדי",
   "invalid disk GUID": "מזהה ה־GUID של הדיסק אינו תקין",
-  "unknown logical sector size": "גודל סקטור לוגי לא ידוע"
+  "unknown logical sector size": "גודל סקטור לוגי לא ידוע",
+  "MP4 only": "MP4 בלבד",
+  "Select at least one file type to start scanning.": "בחרו לפחות סוג קובץ אחד כדי להתחיל בסריקה."
 }

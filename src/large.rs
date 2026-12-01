@@ -6,6 +6,7 @@ use std::{
 };
 
 mod containers;
+pub(crate) use containers::{MAX_FTYP, is_mp4_brand};
 
 pub(crate) struct Candidate {
     pub size: u64,

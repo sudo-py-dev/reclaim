@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "controlesom van de partitietabel komt niet overeen",
   "short disk GUID": "schijf-GUID te kort",
   "invalid disk GUID": "ongeldige schijf-GUID",
-  "unknown logical sector size": "onbekende logische sectorgrootte"
+  "unknown logical sector size": "onbekende logische sectorgrootte",
+  "MP4 only": "Alleen MP4",
+  "Select at least one file type to start scanning.": "Kies ten minste één bestandstype om de scan te starten."
 }

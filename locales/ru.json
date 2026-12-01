@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "контрольная сумма таблицы разделов не совпадает",
   "short disk GUID": "слишком короткий GUID диска",
   "invalid disk GUID": "недопустимый GUID диска",
-  "unknown logical sector size": "неизвестный размер логического сектора"
+  "unknown logical sector size": "неизвестный размер логического сектора",
+  "MP4 only": "Только MP4",
+  "Select at least one file type to start scanning.": "Выберите хотя бы один тип файлов, чтобы начать сканирование."
 }

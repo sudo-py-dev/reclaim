@@ -91,6 +91,7 @@ struct Reclaim {
     /// A disk image chosen with "Open disk image", and its size, listed as a source row.
     opened_image: Option<(PathBuf, u64)>,
     busy: bool,
+    update_installing: bool,
     scan_stopped: bool,
     scan_error: Option<String>,
     needs_administrator: bool,
@@ -186,6 +187,7 @@ impl Default for Reclaim {
             source_size: None,
             opened_image: None,
             busy: false,
+            update_installing: false,
             scan_stopped: false,
             scan_error: None,
             needs_administrator: false,
@@ -231,7 +233,7 @@ impl Reclaim {
         let Some(path) = self.source.clone() else {
             return;
         };
-        if self.scan_media.is_empty() {
+        if self.scan_media.is_empty() || self.update_installing {
             return;
         }
         let scan_media = self.scan_media;
@@ -311,7 +313,12 @@ impl Reclaim {
                     return Ok(());
                 }
                 let mut input =
-                    reclaim::SourceReader::new(handle.try_clone()?, alignment, source_size)?;
+                    reclaim::SourceReader::with_window(
+                    handle.try_clone()?,
+                    alignment,
+                    source_size,
+                    4 * 1024 * 1024,
+                )?;
                 // The user sees this message translated; the send error holds
                 // only the unsent handle.
                 #[expect(
@@ -955,7 +962,8 @@ impl Reclaim {
         );
         ui.set_busy(self.busy);
         ui.set_drives_refreshing(self.drives_loading);
-        let can_check = !self.working() && self.source.is_some();
+        let installing = self.update_installing || ui.get_update_installing();
+        let can_check = !self.working() && !installing && self.source.is_some();
         ui.set_can_check(can_check);
         ui.set_scan_all(self.scan_media.is_all());
         ui.set_scan_pictures(self.scan_media.contains_category(1));
@@ -965,7 +973,7 @@ impl Reclaim {
         ui.set_scan_video(self.scan_media.contains_category(5));
         ui.set_scan_applications(self.scan_media.contains_category(6));
         ui.set_scan_icons(self.scan_media.contains_category(7));
-        ui.set_scan_mp4(self.scan_media.is_mp4_selected());
+        ui.set_scan_mp4(self.scan_media.is_mp4_only());
         ui.set_can_scan(
             can_check
                 && !self.scan_media.is_empty()
@@ -1545,12 +1553,18 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
         s.refresh_drives();
     });
     action!(on_scan, |s: &mut Reclaim, ui: &AppWindow| {
-        if ui.get_can_scan() && !s.working() {
+        if ui.get_can_scan()
+            && !s.working()
+            && !s.update_installing
+            && !ui.get_update_installing()
+        {
             s.start();
-            ui.set_page(1);
-            ui.set_query("".into());
-            ui.set_category(0);
-            reset_preview(ui);
+            if s.busy {
+                ui.set_page(1);
+                ui.set_query("".into());
+                ui.set_category(0);
+                reset_preview(ui);
+            }
         }
     });
     action!(on_stop, |s: &mut Reclaim, _: &AppWindow| {
@@ -1608,6 +1622,7 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
     });
     action_with!(on_toggle_scan_media, |s, category: i32| {
         if !s.working()
+            && !s.update_installing
             && let Ok(category) = usize::try_from(category)
         {
             s.scan_media.toggle_category(category);
@@ -1690,10 +1705,14 @@ fn register_updates(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) -> Rc<RefCell<
         ui.on_apply_update(move || {
             if !state.borrow().working() {
                 updates.borrow_mut().apply();
-                if updates.borrow().installing()
-                    && let Some(ui) = weak.upgrade()
-                {
-                    ui.set_page(2);
+                let installing = updates.borrow().installing();
+                state.borrow_mut().update_installing = installing;
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_update_installing(installing);
+                    if installing {
+                        ui.set_page(2);
+                    }
+                    state.borrow_mut().sync_ui(&ui);
                 }
             }
         });
@@ -1731,9 +1750,11 @@ fn start_polling(
                     if !s.working() && started.elapsed() >= Duration::from_secs(30) {
                         updates.check_automatically();
                     }
-                    let was_updating = updates.installing();
+                    let was_updating = s.update_installing;
                     updates.poll();
-                    if was_updating != updates.installing() {
+                    s.update_installing = updates.installing();
+                    ui.set_update_installing(s.update_installing);
+                    if was_updating != s.update_installing {
                         s.sync_ui(&ui);
                     }
                     ui.set_update_status(i18n::t(&updates.status).into());

@@ -292,6 +292,28 @@ impl<R: Read + Seek> Seek for FreeSpace<'_, R> {
         Ok(self.position)
     }
 }
+fn is_valid_mp4_record(input: &mut (impl Read + Seek), file: &crate::Found, head: &[u8]) -> bool {
+    let Some((header_len, total_size)) = crate::ftyp_box_bounds(head) else {
+        return false;
+    };
+    if total_size > file.size {
+        return false;
+    }
+    let end = crate::bytes::to_usize(total_size);
+    if let Some(payload) = head.get(header_len..end) {
+        return crate::large::is_mp4_brand(payload);
+    }
+    let mut full_ftyp = Vec::new();
+    let Ok(reader) = crate::FoundReader::new(input, file) else {
+        return false;
+    };
+    if reader.take(total_size).read_to_end(&mut full_ftyp).is_err() {
+        return false;
+    }
+    full_ftyp
+        .get(header_len..end)
+        .is_some_and(crate::large::is_mp4_brand)
+}
 /// Checks files rebuilt from records against their contents and removes the
 /// space of the ones that match from the carving plan.
 ///
@@ -299,7 +321,7 @@ impl<R: Read + Seek> Seek for FreeSpace<'_, R> {
 /// first bytes match its type is trusted to own that space; the others stay in
 /// the list as unverified and their space is still carved, so a newer deleted
 /// file stored there is not hidden.
-fn exclude_known_files(input: &mut (impl Read + Seek), plan: &mut Plan) {
+fn exclude_known_files(input: &mut (impl Read + Seek), plan: &mut Plan, media: crate::ScanMedia) {
     let mut owned: Vec<(u64, u64)> = Vec::new();
     let mut head = Vec::new();
     for file in &mut plan.files {
@@ -332,15 +354,23 @@ fn exclude_known_files(input: &mut (impl Read + Seek), plan: &mut Plan) {
         }
         if file.original_name.is_none() {
             // A nameless record: the bytes are the only clue to the type.
-            match kind {
+            let verified_kind = match kind {
+                Some("mp4") if !is_valid_mp4_record(input, file, &head) => None,
+                other => other,
+            };
+            match verified_kind {
                 Some(kind) => {
                     file.kind = kind;
-                    owned.extend(extents.iter().copied());
+                    if media.allows_kind(file.kind) {
+                        owned.extend(extents.iter().copied());
+                    }
                 }
                 None => file.validation = crate::Validation::Unverified,
             }
         } else if kind.is_some_and(|detected| crate::same_format_family(file.kind, detected)) {
-            owned.extend(extents.iter().copied());
+            if media.allows_kind(file.kind) {
+                owned.extend(extents.iter().copied());
+            }
         } else {
             file.validation = crate::Validation::Unverified;
         }
@@ -383,9 +413,9 @@ fn subtract(ranges: &[(u64, u64)], owned: &[(u64, u64)]) -> Vec<(u64, u64)> {
     }
     kept
 }
-/// A read buffer no bigger than the space to scan, at most 1 MiB.
+/// A read buffer no bigger than the space to scan, at most 4 MiB.
 fn to_usize_min(length: u64) -> usize {
-    crate::bytes::to_usize(length.min(1024 * 1024))
+    crate::bytes::to_usize(length.min(4 * 1024 * 1024))
 }
 #[cfg(test)]
 pub(crate) fn scan(
@@ -394,16 +424,17 @@ pub(crate) fn scan(
     cancel: &AtomicBool,
     event: impl FnMut(crate::Event),
 ) -> io::Result<()> {
-    scan_filtered(input, total, crate::ScanMedia::ALL, cancel, event)
+    scan_filtered(input, total, crate::ScanMode::all_bytes(), cancel, event)
 }
 
 pub(crate) fn scan_filtered(
     input: &mut (impl Read + Seek),
     total: u64,
-    media: crate::ScanMedia,
+    mode: crate::ScanMode,
     cancel: &AtomicBool,
     mut event: impl FnMut(crate::Event),
 ) -> io::Result<()> {
+    let media = mode.media;
     if media.is_empty() {
         return Ok(());
     }
@@ -413,7 +444,7 @@ pub(crate) fn scan_filtered(
         }
         result => result?,
     };
-    exclude_known_files(input, &mut plan);
+    exclude_known_files(input, &mut plan, media);
     event(crate::Event::UnusedSpace {
         bytes: plan.unused,
         filesystem: plan.filesystem,
@@ -422,12 +453,12 @@ pub(crate) fn scan_filtered(
     // Files rebuilt from records come first; carving must not list them again.
     let mut known = std::collections::HashSet::new();
     for file in std::mem::take(&mut plan.files) {
-        // An unverified record's space is still carved; a newer file found
-        // there by carving is real and must not be hidden behind the record.
-        if file.validation != crate::Validation::Unverified {
-            known.insert(file.offset);
-        }
         if media.allows_kind(file.kind) {
+            // An unverified record's space is still carved; a newer file found
+            // there by carving is real and must not be hidden behind the record.
+            if file.validation != crate::Validation::Unverified {
+                known.insert(file.offset);
+            }
             resident_bytes += file.resident_data.as_ref().map_or(0, |data| data.len());
             event(crate::Event::Found(file));
         }
@@ -476,7 +507,7 @@ pub(crate) fn scan_filtered(
     let mut limited = false;
     crate::resilient::scan_filtered(
         &mut stream,
-        media,
+        mode,
         cancel,
         |e| match e {
             crate::Event::Found(mut file) => {

@@ -218,7 +218,7 @@ pub(super) fn wave64(
     Ok(None)
 }
 
-const MAX_FTYP: usize = 4096;
+pub(crate) const MAX_FTYP: usize = 4096;
 
 struct Mp4Box {
     kind: [u8; 4],
@@ -283,7 +283,7 @@ fn mp4_box(
     Ok(Some(Mp4Box { kind, data, end }))
 }
 
-fn is_mp4_brand(ftyp_payload: &[u8]) -> bool {
+pub(crate) fn is_mp4_brand(ftyp_payload: &[u8]) -> bool {
     if ftyp_payload.len() < 8 || !ftyp_payload.len().is_multiple_of(4) {
         return false;
     }
@@ -353,7 +353,7 @@ fn is_mp4_brand(ftyp_payload: &[u8]) -> bool {
     }
     // Vendor-branded MP4s (e.g. camera recorders) list a standard MP4 brand as compatible.
     ftyp_payload.get(8..).is_some_and(|rest| {
-        rest.chunks_exact(4).any(|brand| {
+        rest.as_chunks::<4>().0.iter().any(|brand| {
             matches!(
                 brand,
                 b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"M4V "
@@ -384,6 +384,14 @@ fn is_top_level_mp4_box(kind: &[u8]) -> bool {
             | b"mfra"
             | b"emsg"
     )
+}
+
+const MAX_UNKNOWN_MP4_BOXES: usize = 8;
+
+fn is_mp4_box_type(kind: &[u8]) -> bool {
+    kind.len() == 4
+        && kind != b"ftyp"
+        && kind.iter().all(|&byte| (0x20..=0x7e).contains(&byte))
 }
 
 struct Mp4Walker<'a, R> {
@@ -417,10 +425,51 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
         Ok(version.first().copied())
     }
 
+    fn validate_stsd(&mut self, data: u64, end: u64) -> io::Result<Option<u64>> {
+        let payload = end - data;
+        if payload < 8 {
+            return Ok(None);
+        }
+        let mut head = [0; 8];
+        if !read_at(self.input, data, &mut head, self.cancel)? {
+            return Ok(None);
+        }
+        let version_and_flags = bytes::u32_be(&head, 0);
+        let version = version_and_flags >> 24;
+        let flags = version_and_flags & 0x00ff_ffff;
+        let entry_count = u64::from(bytes::u32_be(&head, 4));
+        if !matches!(version, 0 | 1)
+            || flags != 0
+            || entry_count
+                .checked_mul(8)
+                .and_then(|bytes_len| bytes_len.checked_add(8))
+                .is_none_or(|min_payload| payload < min_payload)
+        {
+            return Ok(None);
+        }
+        let Some(mut cursor) = data.checked_add(8) else {
+            return Ok(None);
+        };
+        for _ in 0..entry_count {
+            if !self.step() || cursor >= end {
+                return Ok(None);
+            }
+            let Some(entry) = mp4_box(self.input, cursor, end, self.cancel)? else {
+                return Ok(None);
+            };
+            if !is_mp4_box_type(&entry.kind) {
+                return Ok(None);
+            }
+            cursor = entry.end;
+        }
+        Ok((cursor == end).then_some(entry_count))
+    }
+
     fn validate_stbl(&mut self, data: u64, end: u64) -> io::Result<bool> {
         let mut at = data;
-        let mut stsd_seen = false;
+        let mut stsd_entries = None;
         let mut chunk_table_seen = false;
+        let mut has_media_chunks = false;
         while at < end {
             if !self.step() {
                 return Ok(false);
@@ -431,10 +480,13 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
             let payload = child.end - child.data;
             match &child.kind {
                 b"stsd" => {
-                    if payload < 8 {
+                    if stsd_entries.is_some() {
                         return Ok(false);
                     }
-                    stsd_seen = true;
+                    let Some(entries) = self.validate_stsd(child.data, child.end)? else {
+                        return Ok(false);
+                    };
+                    stsd_entries = Some(entries);
                 }
                 b"stco" | b"co64" => {
                     let entry_width: u64 = if &child.kind == b"stco" { 4 } else { 8 };
@@ -453,34 +505,42 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
                         return Ok(false);
                     }
                     if count > 0 {
-                        let Some(first_at) = child.data.checked_add(8) else {
+                        has_media_chunks = true;
+                        let Some(mut cursor) = child.data.checked_add(8) else {
                             return Ok(false);
                         };
-                        let Some(last_at) = child.end.checked_sub(entry_width) else {
-                            return Ok(false);
-                        };
-                        let mut entry = [0; 8];
-                        let Some(slot) = entry.get_mut(..bytes::to_usize(entry_width)) else {
-                            return Ok(false);
-                        };
-                        if !read_at(self.input, first_at, slot, self.cancel)? {
-                            return Ok(false);
+                        let mut block = [0u8; 4096];
+                        while cursor < child.end {
+                            if !self.step() {
+                                return Ok(false);
+                            }
+                            let remaining = child.end - cursor;
+                            let to_read = bytes::to_usize(remaining.min(block.len() as u64));
+                            let Some(slice) = block.get_mut(..to_read) else {
+                                return Ok(false);
+                            };
+                            if !read_at(self.input, cursor, slice, self.cancel)? {
+                                return Ok(false);
+                            }
+                            if entry_width == 4 {
+                                let (chunks, rem) = slice.as_chunks::<4>();
+                                if !rem.is_empty() {
+                                    return Ok(false);
+                                }
+                                for raw in chunks {
+                                    self.record_chunk(u64::from(u32::from_be_bytes(*raw)));
+                                }
+                            } else {
+                                let (chunks, rem) = slice.as_chunks::<8>();
+                                if !rem.is_empty() {
+                                    return Ok(false);
+                                }
+                                for raw in chunks {
+                                    self.record_chunk(u64::from_be_bytes(*raw));
+                                }
+                            }
+                            cursor += to_read as u64;
                         }
-                        let first = if entry_width == 4 {
-                            u64::from(bytes::u32_be(slot, 0))
-                        } else {
-                            bytes::u64_be(slot, 0)
-                        };
-                        if !read_at(self.input, last_at, slot, self.cancel)? {
-                            return Ok(false);
-                        }
-                        let last = if entry_width == 4 {
-                            u64::from(bytes::u32_be(slot, 0))
-                        } else {
-                            bytes::u64_be(slot, 0)
-                        };
-                        self.record_chunk(first);
-                        self.record_chunk(last);
                     }
                     chunk_table_seen = true;
                 }
@@ -488,7 +548,13 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
             }
             at = child.end;
         }
-        Ok(at == end && stsd_seen && chunk_table_seen)
+        let Some(entry_count) = stsd_entries else {
+            return Ok(false);
+        };
+        if has_media_chunks && entry_count == 0 {
+            return Ok(false);
+        }
+        Ok(at == end && chunk_table_seen)
     }
 
     fn validate_minf(&mut self, data: u64, end: u64) -> io::Result<bool> {
@@ -627,6 +693,61 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
         Ok(at == end && mvhd_seen && trak_seen)
     }
 
+    fn validate_tfhd(&mut self, data: u64, payload: u64) -> io::Result<bool> {
+        if payload < 8 {
+            return Ok(false);
+        }
+        let mut head = [0; 4];
+        if !read_at(self.input, data, &mut head, self.cancel)? {
+            return Ok(false);
+        }
+        let version_and_flags = bytes::u32_be(&head, 0);
+        let version = version_and_flags >> 24;
+        let flags = version_and_flags & 0x00ff_ffff;
+        if version != 0 || (flags & !0x03_003b) != 0 {
+            return Ok(false);
+        }
+        let mut expected = 8u64;
+        if (flags & 0x00_0001) != 0 {
+            expected += 8;
+        }
+        if (flags & 0x00_0002) != 0 {
+            expected += 4;
+        }
+        if (flags & 0x00_0008) != 0 {
+            expected += 4;
+        }
+        if (flags & 0x00_0010) != 0 {
+            expected += 4;
+        }
+        if (flags & 0x00_0020) != 0 {
+            expected += 4;
+        }
+        Ok(payload == expected)
+    }
+
+    fn validate_traf(&mut self, data: u64, end: u64) -> io::Result<bool> {
+        let mut at = data;
+        let mut tfhd_seen = false;
+        while at < end {
+            if !self.step() {
+                return Ok(false);
+            }
+            let Some(child) = mp4_box(self.input, at, end, self.cancel)? else {
+                return Ok(false);
+            };
+            if &child.kind == b"tfhd" {
+                let payload = child.end - child.data;
+                if tfhd_seen || !self.validate_tfhd(child.data, payload)? {
+                    return Ok(false);
+                }
+                tfhd_seen = true;
+            }
+            at = child.end;
+        }
+        Ok(at == end && tfhd_seen)
+    }
+
     fn validate_moof(&mut self, data: u64, end: u64) -> io::Result<bool> {
         let mut at = data;
         let mut mfhd_seen = false;
@@ -637,18 +758,65 @@ impl<R: Read + Seek> Mp4Walker<'_, R> {
             let Some(child) = mp4_box(self.input, at, end, self.cancel)? else {
                 return Ok(false);
             };
-            if &child.kind == b"mfhd" {
-                let Some(version) = self.fullbox_version(child.data)? else {
-                    return Ok(false);
-                };
-                if mfhd_seen || version != 0 || child.end - child.data != 8 {
-                    return Ok(false);
+            match &child.kind {
+                b"mfhd" => {
+                    let Some(version) = self.fullbox_version(child.data)? else {
+                        return Ok(false);
+                    };
+                    if mfhd_seen || version != 0 || child.end - child.data != 8 {
+                        return Ok(false);
+                    }
+                    mfhd_seen = true;
                 }
-                mfhd_seen = true;
+                b"traf" => {
+                    if !self.validate_traf(child.data, child.end)? {
+                        return Ok(false);
+                    }
+                }
+                _ => {}
             }
             at = child.end;
         }
         Ok(at == end && mfhd_seen)
+    }
+
+    fn has_valid_continuation(&mut self, start_at: u64) -> io::Result<Option<bool>> {
+        let mut cursor = start_at;
+        let mut peek = [0; 8];
+        for _ in 0..MAX_UNKNOWN_MP4_BOXES {
+            if !self.step() {
+                return Ok(None);
+            }
+            if !read_at(self.input, cursor, &mut peek, self.cancel)? {
+                return Ok(Some(false));
+            }
+            let Some(kind) = peek.get(4..8) else {
+                return Ok(Some(false));
+            };
+            if is_top_level_mp4_box(kind) {
+                let Some(next) = mp4_box(self.input, cursor, u64::MAX, self.cancel)? else {
+                    return Ok(Some(false));
+                };
+                let Some(last) = next.end.checked_sub(1) else {
+                    return Ok(Some(false));
+                };
+                return Ok(Some(read_at(self.input, last, &mut [0], self.cancel)?));
+            }
+            if !is_mp4_box_type(kind) {
+                return Ok(Some(false));
+            }
+            let Some(unknown) = mp4_box(self.input, cursor, u64::MAX, self.cancel)? else {
+                return Ok(Some(false));
+            };
+            let Some(last) = unknown.end.checked_sub(1) else {
+                return Ok(Some(false));
+            };
+            if !read_at(self.input, last, &mut [0], self.cancel)? {
+                return Ok(Some(false));
+            }
+            cursor = unknown.end;
+        }
+        Ok(Some(false))
     }
 }
 
@@ -684,12 +852,26 @@ pub(super) fn mp4(
     };
     let mut peek = [0; 8];
 
-    while walker.step() {
+    loop {
         if !read_at(walker.input, at, &mut peek, walker.cancel)? {
+            if walker.cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             break;
         }
-        if !peek.get(4..8).is_some_and(is_top_level_mp4_box) {
+        let Some(kind) = peek.get(4..8) else {
             break;
+        };
+        if !is_top_level_mp4_box(kind) {
+            let Some(continues) = walker.has_valid_continuation(at)? else {
+                return Ok(None);
+            };
+            if !continues {
+                break;
+            }
+        }
+        if !walker.step() {
+            return Ok(None);
         }
         let Some(top) = mp4_box(walker.input, at, u64::MAX, walker.cancel)? else {
             return Ok(None);
@@ -712,10 +894,8 @@ pub(super) fn mp4(
                     mdat_seen = true;
                 }
             }
-            b"moof" => {
-                if !walker.validate_moof(top.data, top.end)? {
-                    return Ok(None);
-                }
+            b"moof" if !walker.validate_moof(top.data, top.end)? => {
+                return Ok(None);
             }
             _ => {}
         }

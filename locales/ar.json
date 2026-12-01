@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "المجموع الاختباري لجدول الأقسام غير مطابق",
   "short disk GUID": "مُعرّف GUID للقرص قصير جدًا",
   "invalid disk GUID": "مُعرّف GUID للقرص غير صالح",
-  "unknown logical sector size": "حجم القطاع المنطقي غير معروف"
+  "unknown logical sector size": "حجم القطاع المنطقي غير معروف",
+  "MP4 only": "MP4 فقط",
+  "Select at least one file type to start scanning.": "اختر نوع ملف واحدًا على الأقل لبدء الفحص."
 }

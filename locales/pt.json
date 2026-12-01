@@ -323,5 +323,7 @@
   "partition array checksum mismatch": "a soma de verificação da tabela de partições não confere",
   "short disk GUID": "GUID do disco curto demais",
   "invalid disk GUID": "GUID do disco inválido",
-  "unknown logical sector size": "tamanho de setor lógico desconhecido"
+  "unknown logical sector size": "tamanho de setor lógico desconhecido",
+  "MP4 only": "Apenas MP4",
+  "Select at least one file type to start scanning.": "Escolha pelo menos um tipo de arquivo para iniciar a varredura."
 }
