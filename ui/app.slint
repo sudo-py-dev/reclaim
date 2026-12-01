@@ -989,6 +989,14 @@ export component AppWindow inherits Window {
                 NavItem { text: Strings.recovered-files; icon: @image-url("icons/files.svg"); current: root.page == 1; clicked => { root.page = 1; } }
                 NavItem { text: Strings.settings-help; icon: @image-url("icons/settings.svg"); current: root.page == 2; clicked => { root.page = 2; } }
                 Rectangle { vertical-stretch: 1; min-height: 24px; }
+                // Drive tools sit apart from the restore flow, which keeps the Sources page to
+                // choosing a source, the file types and Start scanning.
+                Rectangle { border-radius: 10px; background: Palette.bg; vertical-stretch: 0;
+                    VerticalLayout { padding: 8px;
+                        Action { text: Strings.quick-check; icon: @image-url("icons/shield.svg"); enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
+                    }
+                }
+                Rectangle { height: 8px; }
                 Rectangle { border-radius: 10px; background: Palette.bg; vertical-stretch: 0;
                     VerticalLayout { padding: 12px; spacing: 6px;
                         Row { spacing: 8px;
@@ -1122,7 +1130,6 @@ export component AppWindow inherits Window {
                             // Why Start scanning is unavailable, next to it.
                             if !root.has-source : scan-hint := Label { text: Strings.choose-a-source-above; color: Palette.secondary; font-size: 13px; wrap: word-wrap; }
                         }
-                        Action { height: 40px; text: Strings.quick-check; enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
                         Action { height: 40px; text: Strings.start-scanning; icon: @image-url("icons/search.svg"); primary: true; enabled: root.can-scan; clicked => { root.scan(); } }
                     }
                     Divider {}
