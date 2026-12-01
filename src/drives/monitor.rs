@@ -7,10 +7,14 @@
 )]
 use super::Drive;
 use std::{
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
     time::Duration,
 };
 type Inventory = Result<Vec<Drive>, String>;
+
+/// The drive monitor's worker thread has ended.
+#[derive(Debug)]
+pub struct Stopped;
 
 pub struct DriveMonitor {
     updates: Receiver<Inventory>,
@@ -23,8 +27,18 @@ impl DriveMonitor {
             Err(TrySendError::Disconnected(())) => false,
         }
     }
-    pub fn take_update(&mut self) -> Option<Inventory> {
-        self.updates.try_iter().last()
+    /// The newest inventory, or `Err(Stopped)` once the worker is gone and
+    /// nothing is left to read, so a refresh waiting on it can be given up.
+    pub fn take_update(&mut self) -> Result<Option<Inventory>, Stopped> {
+        let mut latest = None;
+        loop {
+            match self.updates.try_recv() {
+                Ok(update) => latest = Some(update),
+                Err(TryRecvError::Empty) => return Ok(latest),
+                Err(TryRecvError::Disconnected) if latest.is_some() => return Ok(latest),
+                Err(TryRecvError::Disconnected) => return Err(Stopped),
+            }
+        }
     }
 }
 
@@ -159,5 +173,16 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .unwrap()
             .unwrap();
+    }
+    #[test]
+    fn a_worker_that_dies_is_reported_instead_of_leaving_a_refresh_waiting() {
+        let mut monitor =
+            watch_with(Duration::from_millis(10), || panic!("discovery crashed")).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while matches!(monitor.take_update(), Ok(None)) {
+            assert!(std::time::Instant::now() < deadline, "stop was never seen");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(monitor.take_update().is_err());
     }
 }

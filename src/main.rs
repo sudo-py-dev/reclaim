@@ -735,22 +735,39 @@ impl Reclaim {
     }
     fn poll(&mut self) -> bool {
         let mut changed = false;
-        if let Some(result) = self
+        match self
             .drive_monitor
             .as_mut()
-            .and_then(drives::DriveMonitor::take_update)
+            .map(drives::DriveMonitor::take_update)
         {
-            changed = true;
-            self.apply_drive_update(result);
+            Some(Ok(Some(result))) => {
+                changed = true;
+                self.apply_drive_update(result);
+            }
+            Some(Err(drives::Stopped)) => {
+                // The worker died: a refresh waiting on it would spin forever,
+                // so run it again on a one-off thread.
+                changed = true;
+                self.drive_monitor = None;
+                if std::mem::take(&mut self.drives_loading) {
+                    self.refresh_drives();
+                }
+            }
+            _ => {}
         }
-        if let Some(result) = self
-            .drive_receiver
-            .as_ref()
-            .and_then(|rx| rx.try_recv().ok())
-        {
-            self.drive_receiver = None;
-            changed = true;
-            self.apply_drive_update(result);
+        match self.drive_receiver.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(result)) => {
+                self.drive_receiver = None;
+                changed = true;
+                self.apply_drive_update(result);
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                // The lookup thread ended without an answer; stop waiting.
+                self.drive_receiver = None;
+                self.drives_loading = false;
+                changed = true;
+            }
+            _ => {}
         }
         if let Some(rx) = &self.receiver {
             for _ in 0..512 {

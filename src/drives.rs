@@ -132,7 +132,7 @@ pub fn destination(source: &Path, _folder: &Path) -> Destination {
 }
 
 mod monitor;
-pub use monitor::{DriveMonitor, watch};
+pub use monitor::{DriveMonitor, Stopped, watch};
 
 #[cfg(target_os = "linux")]
 mod linux;
