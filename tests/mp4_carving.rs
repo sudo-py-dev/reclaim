@@ -169,3 +169,19 @@ fn a_chain_box_running_to_the_end_of_the_file_is_not_carved() {
     let file = [ftyp("isom"), moov(&["mvhd", "trak"]), open_ended].concat();
     assert!(mp4_files(&on_disk(&file)).is_empty());
 }
+
+#[test]
+fn a_chain_box_with_a_cut_off_64_bit_size_is_not_carved() {
+    let mut cut_off = vec![0, 0, 0, 1];
+    cut_off.extend_from_slice(b"mdat");
+    cut_off.extend_from_slice(&[0; 4]);
+    let file = [
+        ftyp("isom"),
+        moov(&["mvhd", "trak"]),
+        mdat(),
+        boxed("moof", &[0; 16]),
+        cut_off,
+    ]
+    .concat();
+    assert!(mp4_files(&[&[0xee; 1000][..], &file].concat()).is_empty());
+}

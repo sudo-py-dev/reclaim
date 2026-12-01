@@ -56,7 +56,8 @@ struct BoxHeader {
     kind: u32,
     /// Bytes taken by the size and type fields.
     header: u64,
-    /// Total box size, header included.
+    /// Total box size, header included. 0 when the box runs to the end of the
+    /// file or its extended size is cut off.
     size: u64,
 }
 
@@ -71,17 +72,22 @@ fn header(
     }
     let kind = bytes::u32_be(&raw, 4);
     let (header, size) = match bytes::u32_be(&raw, 0) {
-        // Runs to the end of the file; the caller decides whether that is allowed.
         0 => (8, 0),
         1 => {
             let mut large = [0; 8];
-            let Some(next) = at.checked_add(8) else {
-                return Ok(None);
+            let complete = match at.checked_add(8) {
+                Some(next) => read_at(input, next, &mut large, cancel)?,
+                None => false,
             };
-            if !read_at(input, next, &mut large, cancel)? {
-                return Ok(None);
-            }
-            (16, bytes::u64_be(&large, 0))
+            // A cut-off extended size counts as unknown, like size 0.
+            (
+                16,
+                if complete {
+                    bytes::u64_be(&large, 0)
+                } else {
+                    0
+                },
+            )
         }
         size => (8, u64::from(size)),
     };
