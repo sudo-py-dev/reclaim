@@ -1012,9 +1012,10 @@ pub fn scan_unused_reader(
     if media.is_empty() {
         return Ok(());
     }
-    allocation::scan(input, total, media, cancel, |found| match found {
-        Event::Found(file) if !media.allows_kind(file.kind) => {}
-        other => event(other),
+    allocation::scan(input, total, media, cancel, |found| {
+        if !matches!(&found, Event::Found(file) if !media.allows_kind(file.kind)) {
+            event(found);
+        }
     })
 }
 
