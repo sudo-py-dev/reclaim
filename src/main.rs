@@ -75,6 +75,7 @@ struct Reclaim {
     drive_monitor: Option<drives::DriveMonitor>,
     drive_receiver: Option<mpsc::Receiver<Result<Vec<drives::Drive>, String>>>,
     drives_loading: bool,
+    drives_loading_since: Option<std::time::Instant>,
     drives_error: Option<String>,
     scanned_source: Option<PathBuf>,
     results: Vec<Found>,
@@ -172,6 +173,7 @@ impl Default for Reclaim {
             drive_monitor: None,
             drive_receiver: None,
             drives_loading: false,
+            drives_loading_since: None,
             drives_error: None,
             scanned_source: None,
             results: vec![],
@@ -617,12 +619,15 @@ impl Reclaim {
         true
     }
 }
+/// How long a drive refresh may run before the button stops spinning.
+const DRIVE_REFRESH_PATIENCE: Duration = Duration::from_secs(8);
 impl Reclaim {
     fn refresh_drives(&mut self) {
         if self.drives_loading || !drives::AVAILABLE {
             return;
         }
         self.drives_loading = true;
+        self.drives_loading_since = Some(std::time::Instant::now());
         self.drives_error = None;
         if self
             .drive_monitor
@@ -636,6 +641,19 @@ impl Reclaim {
         std::thread::spawn(move || {
             tx.send(drives::discover()).ok();
         });
+    }
+    /// Discovery has no timeout of its own, so one call stuck on a sleeping or
+    /// unplugged device would spin the refresh button for good. Stop waiting;
+    /// a late answer is still applied when it arrives.
+    fn stop_waiting_for_drives(&mut self, now: std::time::Instant) -> bool {
+        let waited_too_long = self.drives_loading
+            && self
+                .drives_loading_since
+                .is_some_and(|since| now.saturating_duration_since(since) > DRIVE_REFRESH_PATIENCE);
+        if waited_too_long {
+            self.drives_loading = false;
+        }
+        waited_too_long
     }
     fn apply_drive_update(&mut self, result: Result<Vec<drives::Drive>, String>) {
         self.drives_loading = false;
@@ -734,7 +752,7 @@ impl Reclaim {
         ui.set_check_running(false);
     }
     fn poll(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.stop_waiting_for_drives(std::time::Instant::now());
         match self
             .drive_monitor
             .as_mut()
@@ -2095,3 +2113,21 @@ fn native_bus_transport_rejects_external_programs() {
 
 #[cfg(test)]
 mod recovery_tests;
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_that_never_answers_stops_spinning() {
+        let mut app = Reclaim::default();
+        let start = std::time::Instant::now();
+        app.drives_loading = true;
+        app.drives_loading_since = Some(start);
+        assert!(!app.stop_waiting_for_drives(start + Duration::from_secs(7)));
+        assert!(app.drives_loading, "a slow refresh keeps spinning for now");
+        assert!(app.stop_waiting_for_drives(start + Duration::from_secs(9)));
+        assert!(!app.drives_loading);
+        assert!(!app.stop_waiting_for_drives(start + Duration::from_secs(20)));
+    }
+}
