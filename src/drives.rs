@@ -265,6 +265,7 @@ impl Health {
         }
     }
     /// Keeps the worse of the two.
+    #[cfg(target_os = "linux")]
     pub(crate) fn raise(&mut self, other: Self) {
         *self = (*self).max(other);
     }
