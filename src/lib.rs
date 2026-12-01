@@ -365,9 +365,7 @@ fn detect_format(bytes: &[u8]) -> Option<&'static Format> {
             return Some(format);
         }
     }
-    if bytes.get(4..8) == Some(b"ftyp".as_slice())
-        && bytes.get(8..12).is_some_and(large::is_mp4_brand)
-    {
+    if large::is_mp4_head(bytes) {
         Some(&MP4_FORMAT)
     } else if bytes.get(257..262) == Some(b"ustar".as_slice()) {
         Some(&TAR_FORMAT)

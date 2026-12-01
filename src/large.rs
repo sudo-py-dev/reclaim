@@ -8,7 +8,7 @@ use std::{
 mod containers;
 mod mp4;
 
-pub(crate) use mp4::is_mp4_brand;
+pub(crate) use mp4::is_mp4_head;
 
 pub(crate) struct Candidate {
     pub size: u64,

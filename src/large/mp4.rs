@@ -41,6 +41,17 @@ pub(crate) fn is_mp4_brand(brand: &[u8]) -> bool {
     )
 }
 
+/// Whether `head` opens with an `ftyp` box, in its compact or 64-bit header
+/// form, whose major brand is an MP4 one.
+pub(crate) fn is_mp4_head(head: &[u8]) -> bool {
+    let brand = if head.starts_with(&[0, 0, 0, 1]) {
+        16..20
+    } else {
+        8..12
+    };
+    head.get(4..8) == Some(b"ftyp".as_slice()) && head.get(brand).is_some_and(is_mp4_brand)
+}
+
 struct BoxHeader {
     kind: u32,
     /// Bytes taken by the size and type fields.
@@ -60,8 +71,8 @@ fn header(
     }
     let kind = bytes::u32_be(&raw, 4);
     let (header, size) = match bytes::u32_be(&raw, 0) {
-        // A box that runs to the end of the file has no boundary to check.
-        0 => return Ok(None),
+        // Runs to the end of the file; the caller decides whether that is allowed.
+        0 => (8, 0),
         1 => {
             let mut large = [0; 8];
             let Some(next) = at.checked_add(8) else {
@@ -74,7 +85,7 @@ fn header(
         }
         size => (8, u64::from(size)),
     };
-    Ok((size >= header).then_some(BoxHeader { kind, header, size }))
+    Ok((size == 0 || size >= header).then_some(BoxHeader { kind, header, size }))
 }
 
 /// A `moov` box spanning `children..end` must hold a movie header and a track.
@@ -90,7 +101,7 @@ fn movie_is_valid(
         if child_at == end {
             return Ok(header_seen && track_seen);
         }
-        let Some(child) = header(input, child_at, cancel)? else {
+        let Some(child) = header(input, child_at, cancel)?.filter(|child| child.size != 0) else {
             return Ok(false);
         };
         match child.kind {
@@ -119,9 +130,8 @@ pub(super) fn boundary(
     };
     let mut brand = [0; 4];
     if ftyp.kind != FTYP
-        || ftyp.header != 8
-        || !(16..=MAX_FTYP).contains(&ftyp.size)
-        || !read_at(input, start + 8, &mut brand, cancel)?
+        || !(ftyp.header + 8..=MAX_FTYP).contains(&ftyp.size)
+        || !read_at(input, start + ftyp.header, &mut brand, cancel)?
         || !is_mp4_brand(&brand)
     {
         return Ok(None);
@@ -135,6 +145,10 @@ pub(super) fn boundary(
         let Some(item) = item else {
             return Ok((movie && media).then_some(at - start));
         };
+        // A chain box that runs to the end of the file would be cut off.
+        if item.size == 0 {
+            return Ok(None);
+        }
         let Some(next) = at.checked_add(item.size) else {
             return Ok(None);
         };

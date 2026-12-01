@@ -148,3 +148,24 @@ fn a_carved_file_recovers_and_a_changed_source_is_rejected() {
     assert!(recover_reader(&mut Cursor::new(&disk), &changed, &found).is_err());
     assert!(!changed.exists());
 }
+
+#[test]
+fn a_64_bit_ftyp_header_is_carved() {
+    let mut ftyp = vec![0, 0, 0, 1];
+    ftyp.extend_from_slice(b"ftyp");
+    ftyp.extend_from_slice(&24u64.to_be_bytes());
+    ftyp.extend_from_slice(b"isom\0\0\0\0");
+    let file = [ftyp, moov(&["mvhd", "trak"]), mdat()].concat();
+    let found = mp4_files(&on_disk(&file));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].size, file.len() as u64);
+}
+
+#[test]
+fn a_chain_box_running_to_the_end_of_the_file_is_not_carved() {
+    let mut open_ended = vec![0, 0, 0, 0];
+    open_ended.extend_from_slice(b"mdat");
+    open_ended.extend_from_slice(&[0x5a; 64]);
+    let file = [ftyp("isom"), moov(&["mvhd", "trak"]), open_ended].concat();
+    assert!(mp4_files(&on_disk(&file)).is_empty());
+}
