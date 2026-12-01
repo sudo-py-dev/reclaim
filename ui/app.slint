@@ -1049,8 +1049,10 @@ export component AppWindow inherits Window {
                             animate background { duration: 120ms; }
                             if drive.depth > 0 : Rectangle {
                                 private property <length> lead: 8px + (drive.depth - 1) * 26px + 8px;
-                                // From the bottom of the radio above to the middle of this row.
-                                private property <length> above: (root.drives[i - 1].warning != "" ? 36px : 24px) - 5px;
+                                // Up to the bottom of the parent's radio, or, after a sibling, to
+                                // the middle of that sibling so the trunk has no gap.
+                                private property <length> above: (root.drives[i - 1].warning != "" ? 36px : 24px)
+                                    + (root.drives[i - 1].depth < drive.depth ? -5px : 4px);
                                 x: Locale.rtl ? parent.width - self.lead - self.width : self.lead;
                                 y: -self.above; width: 14px; height: self.above + (drive.warning != "" ? 36px : 24px);
                                 Rectangle { x: Locale.rtl ? parent.width - 1px : 0px; y: 0px; width: 1px; height: parent.height; background: Palette.line; }
