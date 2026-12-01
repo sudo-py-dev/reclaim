@@ -354,6 +354,21 @@ component SectionLabel inherits Label { color: Palette.muted; font-size: 11px; f
 component Body inherits Label { color: Palette.muted; font-size: 13px; wrap: word-wrap; }
 component Divider inherits Rectangle { height: 1px; background: Palette.line; vertical-stretch: 0; }
 component Card inherits Rectangle { clip: true; background: Palette.surface; border-radius: 12px; border-width: 1px; border-color: Palette.line; }
+component CheckHeading inherits Label {
+    color: Palette.ink; font-size: 15px; font-weight: 700; wrap: word-wrap; min-width: 0px;
+}
+component CheckFieldLabel inherits Body {
+    horizontal-stretch: 0; width: 34%; min-width: 0px; font-weight: 600;
+}
+component CheckField inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    spacing: 16px;
+    if !Locale.rtl && root.caption != "" : CheckFieldLabel { text: root.caption; }
+    Body { text: root.value; color: Palette.ink; min-width: 0px; horizontal-stretch: 1; }
+    if Locale.rtl && root.caption != "" : CheckFieldLabel { text: root.caption; }
+}
+
 
 // One button component: filled for the single primary action of a page, filled red (`stop`)
 // for stopping work in progress, outlined otherwise, borderless (`quiet`) for low-emphasis actions.
@@ -1060,7 +1075,9 @@ export component AppWindow inherits Window {
     in property <bool> check-running;
     in property <bool> partition-loading;
     in property <string> check-overview;
+    in property <[DetailLine]> check-source-details;
     in property <string> check-health;
+    in property <[DetailLine]> check-health-details;
     in property <string> check-raw;
     in property <string> check-layout;
     in property <[string]> check-partitions;
@@ -1254,36 +1271,81 @@ export component AppWindow inherits Window {
                 } }
                 Rectangle { vertical-stretch: 1; }
             }
-            if root.page == 3 : VerticalLayout { spacing: 12px;
-                Card { vertical-stretch: 1; ScrollView { VerticalLayout { padding: 16px; spacing: 12px; alignment: start;
-                    if !root.check-running : VerdictBanner { level: root.check-verdict;
-                        text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
-                    }
-                    SectionLabel { text: Strings.selected-source; }
-                    Body { text: root.check-overview; color: Palette.ink; }
-                    if root.check-running : Body { text: Strings.checking-drive; }
-                    if !root.check-running || root.partition-loading : VerticalLayout { spacing: 10px;
-                        Divider {}
-                        SectionLabel { text: Strings.drive-health; }
-                        Body { text: root.check-health; color: Palette.ink; }
-                        if root.check-raw != "" : Action { text: Strings.health-details; clicked => { root.show-raw = !root.show-raw; } }
-                        if root.show-raw : Body { text: root.check-raw; }
-                        Divider {}
-                        SectionLabel { text: Strings.partition-table; }
-                        Body { text: root.check-layout; color: Palette.ink; }
-                        for finding[i] in root.check-findings : Row { spacing: 10px;
-                            Body { text: finding; horizontal-stretch: 1; min-width: 0px; }
-                            Action { text: Strings.view-bytes; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+            if root.page == 3 : VerticalLayout { spacing: 12px; vertical-stretch: 1;
+                check-scroll := ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off;
+                    VerticalLayout { padding-right: 20px; spacing: 12px; alignment: start;
+                        if !root.check-running || root.partition-loading : VerdictBanner { level: root.check-verdict;
+                            text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
                         }
-                        if root.check-partitions.length > 0 && !root.partition-loading : Choice { model: root.check-partitions; current-index <=> root.check-index; selected(i) => {root.check-index = i; root.clear-partition();} }
-                        if root.check-partitions.length > 0 : Action { enabled: !root.partition-loading; text: Strings.inspect-partition; clicked => { root.open-partition(root.check-index); } }
-                        if root.check-partitions.length > 0 : Action { text: Strings.partition-bytes; enabled: !root.check-running; clicked => { root.view-sectors(1, root.check-index); } }
-                        if root.partition-detail != "" : Body { text: root.partition-detail; color: Palette.ink; }
+                        Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 10px;
+                            SectionLabel { text: Strings.selected-source; }
+                            CheckHeading { text: root.check-overview; wrap: char-wrap; }
+                            if root.check-running && !root.partition-loading : Body { text: Strings.checking-drive; }
+                            for field[i] in root.check-source-details : VerticalLayout { spacing: 8px;
+                                Divider {}
+                                CheckField { caption: field.label; value: field.value; }
+                            }
+                        } }
+                        if (!root.check-running || root.partition-loading) && root.check-health != "" : Card {
+                            vertical-stretch: 0;
+                            VerticalLayout { padding: 16px; spacing: 10px;
+                                CheckHeading { text: Strings.drive-health; }
+                                Body { text: root.check-health; color: Palette.secondary; min-width: 0px; }
+                                for field in root.check-health-details : VerticalLayout { spacing: 8px;
+                                    Divider {}
+                                    CheckField { caption: field.label; value: field.value; }
+                                }
+                                if root.check-raw != "" : Row { alignment: start;
+                                    Action {
+                                        text: root.show-raw ? Strings.hide-details : Strings.health-details;
+                                        quiet: true; fit: true; icon: @image-url("icons/chevron.svg");
+                                        accessible-expanded: root.show-raw;
+                                        clicked => { root.show-raw = !root.show-raw; }
+                                    }
+                                }
+                                if root.show-raw && root.check-raw != "" : Rectangle {
+                                    background: Palette.subtle; border-radius: Metrics.radius;
+                                    VerticalLayout { padding: 12px;
+                                        Body { text: root.check-raw; color: Palette.secondary; font-family: "DejaVu Sans Mono"; font-size: 12px; horizontal-alignment: left; wrap: char-wrap; min-width: 0px; }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.check-running || root.partition-loading : Card {
+                            vertical-stretch: 0;
+                            VerticalLayout { padding: 16px; spacing: 10px;
+                                CheckHeading { text: Strings.partition-table; }
+                                Body { text: root.check-layout; color: Palette.secondary; min-width: 0px; }
+                                for finding[i] in root.check-findings : VerticalLayout { spacing: 8px;
+                                    Divider {}
+                                    HorizontalLayout { spacing: 12px;
+                                        if Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+                                        Body { text: finding; color: Palette.ink; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; }
+                                        if !Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+                                    }
+                                }
+                                if root.check-partitions.length > 0 : VerticalLayout { spacing: 8px;
+                                    Divider {}
+                                    if !root.partition-loading : Choice { model: root.check-partitions; current-index <=> root.check-index; selected(i) => { root.check-index = i; root.clear-partition(); } }
+                                    Row { alignment: start; spacing: 8px; flex-wrap: wrap;
+                                        Action { text: Strings.inspect-partition; fit: true; enabled: !root.partition-loading; clicked => { root.open-partition(root.check-index); } }
+                                        Action { text: Strings.partition-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(1, root.check-index); } }
+                                    }
+                                    if root.partition-loading : Body { text: Strings.checking-drive; }
+                                    if root.partition-detail != "" : Rectangle {
+                                        background: Palette.subtle; border-radius: Metrics.radius;
+                                        VerticalLayout { padding: 12px;
+                                            Body { text: root.partition-detail; color: Palette.ink; min-width: 0px; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                } } }
+                }
                 Row { alignment: start; spacing: 8px;
-                    Action { text: Strings.sources; clicked => {root.page = 0;} }
-                    Action { text: Strings.sector-viewer; enabled: root.can-view-sectors && !root.check-running; clicked => {root.view-sectors(0,0);} }
+                    Action { text: Strings.sources; fit: true; clicked => { root.page = 0; } }
+                    Action { text: Strings.sector-viewer; fit: true; enabled: root.can-view-sectors && !root.check-running; clicked => { root.view-sectors(0, 0); } }
                 }
             }
             if root.page == 4 : VerticalLayout { spacing: 10px;

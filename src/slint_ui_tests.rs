@@ -2441,6 +2441,26 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
         }
     };
     wait_for_check();
+    let scroll_to_partitions = || {
+        let scroll = ElementHandle::find_by_element_id(&ui, "AppWindow::check-scroll")
+            .next()
+            .unwrap();
+        let position = scroll.absolute_position();
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(position.x + 24., position.y + 24.),
+                delta_x: 0.,
+                delta_y: -600.,
+            });
+        ui.window().take_snapshot().unwrap();
+    };
+    assert!(
+        ui.get_check_source_details()
+            .iter()
+            .any(|field| field.label == "Capacity" && field.value.contains("4096"))
+    );
+    layout_checks::assert_controls_clear(&ui, (900., 640.), "image report overview");
+    scroll_to_partitions();
     assert!(ui.get_check_findings().iter().any(|s| s.contains("MBR")));
     assert!(ui.get_check_health().contains("Disk images"));
     assert_eq!(ui.get_check_partitions().row_count(), 1);
@@ -2461,6 +2481,7 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
     assert_eq!(ui.get_page(), 4);
     assert_eq!(ui.get_sector_address(), "0x0");
     ui.set_page(3);
+    scroll_to_partitions();
     ElementHandle::find_by_accessible_label(&ui, "View partition bytes")
         .next()
         .unwrap()
