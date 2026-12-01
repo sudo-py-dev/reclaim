@@ -307,7 +307,7 @@
   "Healthy. The drive reports no problems.": "Healthy. The drive reports no problems.",
   "Attention. The drive reports wear or errors. Back up your files soon.": "Attention. The drive reports wear or errors. Back up your files soon.",
   "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.": "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.",
-  "Health unknown. No health data was available for this drive.": "Health unknown. This drive does not share health data.",
+  "Health unknown. No health data was available for this drive.": "Health unknown. No health data was available for this drive.",
   "No files were found. Try another source.": "No files were found. Try another source.",
   "Encrypted and unlocked: choose the volume inside": "Encrypted and unlocked: choose the volume inside",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "In use by the running system. Writes during a scan can overwrite the files you want back.",
