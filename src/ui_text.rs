@@ -73,6 +73,8 @@ ui_strings! {
     set_select_all => "Select all",
     set_choose_a_source => "Choose a source",
     set_choose_a_source_above => "Choose a source above to start scanning.",
+    set_file_types_to_scan_for => "File types to scan for",
+    set_choose_at_least_one_file_type => "Choose at least one file type to scan for.",
     set_scan_stopped_before_finding => "The scan stopped before finding any files. See the details below.",
     set_minimize => "Minimize",
     set_maximize => "Maximize",

@@ -1,5 +1,13 @@
 use super::*;
 use std::io::Cursor;
+fn scan(
+    input: &mut (impl Read + Seek),
+    total: u64,
+    cancel: &AtomicBool,
+    event: impl FnMut(crate::Event),
+) -> io::Result<()> {
+    super::scan(input, total, crate::ScanMedia::ALL, cancel, event)
+}
 fn put16(b: &mut [u8], at: usize, n: u16) {
     b[at..at + 2].copy_from_slice(&n.to_le_bytes());
 }

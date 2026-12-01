@@ -97,6 +97,8 @@ struct Reclaim {
     status: String,
     filter: String,
     category: usize,
+    /// The file categories the next scan searches for.
+    media: reclaim::ScanMedia,
     /// Recovery has its own worker, channel and stop flag, so it can run while
     /// a scan continues and stopping one never stops the other.
     exporting: bool,
@@ -191,6 +193,7 @@ impl Default for Reclaim {
             status: FIRST_RUN_STATUS.into(),
             filter: String::new(),
             category: 0,
+            media: reclaim::ScanMedia::ALL,
             exporting: false,
             export_receiver: None,
             export_cancel: Arc::new(AtomicBool::new(false)),
@@ -272,6 +275,7 @@ impl Reclaim {
             "Opening source… If Linux asks, authorize read-only access to the drive.".into();
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = Arc::clone(&self.cancel);
+        let media = self.media;
         let (tx, rx) = mpsc::sync_channel(256);
         self.receiver = Some(rx);
         std::thread::spawn(move || {
@@ -328,9 +332,15 @@ impl Reclaim {
                     }
                 };
                 if trace.is_none() {
-                    return reclaim::scan_unused_reader(&mut input, size, &cancel, forward_event);
+                    return reclaim::scan_unused_reader(
+                        &mut input,
+                        size,
+                        media,
+                        &cancel,
+                        forward_event,
+                    );
                 }
-                reclaim::scan_unused_reader(&mut input, size, &cancel, |event| {
+                reclaim::scan_unused_reader(&mut input, size, media, &cancel, |event| {
                     if let Some(active) = &mut trace {
                         if diagnostics::debug_enabled() {
                             active.event(&event);
@@ -940,8 +950,15 @@ impl Reclaim {
         ui.set_drives_refreshing(self.drives_loading);
         let can_check = !self.working() && self.source.is_some();
         ui.set_can_check(can_check);
+        let media_types = (1..reclaim::FILE_CATEGORIES.len())
+            .map(|category| self.media.contains(category))
+            .collect();
+        replace_model(&ui.get_media_types(), media_types, |m| {
+            ui.set_media_types(m);
+        });
         ui.set_can_scan(
             can_check
+                && !self.media.is_empty()
                 && self
                     .drives
                     .iter()
@@ -1563,6 +1580,14 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
             s.source = Some(d.path.clone());
             s.needs_administrator = false;
             s.scan_error = None;
+        }
+    });
+    action_with!(on_toggle_media, |s, i: i32| {
+        if !s.working()
+            && let Ok(category) = usize::try_from(i)
+        {
+            // The interface counts file types from zero; categories from one.
+            s.media = s.media.toggled(category + 1);
         }
     });
     action_with!(on_toggle_file, |s, i: i32| {

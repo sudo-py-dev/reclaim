@@ -302,6 +302,8 @@
   "License": "רישיון",
   "Read the MIT License": "קריאת רישיון MIT",
   "Choose a source above to start scanning.": "בחרו מקור למעלה כדי להתחיל בסריקה.",
+  "File types to scan for": "סוגי קבצים לסריקה",
+  "Choose at least one file type to scan for.": "בחרו לפחות סוג קובץ אחד לסריקה.",
   "No files were found. Try another source.": "לא נמצאו קבצים. נסו מקור אחר.",
   "Encrypted and unlocked: choose the volume inside": "מוצפן ופתוח: בחרו את המחיצה שבתוכו",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "בשימוש המערכת הפועלת. כתיבות במהלך הסריקה עלולות לדרוס את הקבצים שאתם רוצים לשחזר.",

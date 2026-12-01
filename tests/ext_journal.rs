@@ -1,6 +1,6 @@
 //! Deleted files on ext3/ext4 come back from the inode copies in the journal,
 //! whole and with their names, even when they were stored in pieces.
-use reclaim::{Event, Found, FoundReader, scan_unused_reader};
+use reclaim::{Event, Found, FoundReader, ScanMedia, scan_unused_reader};
 use std::{
     io::{Cursor, Read},
     sync::atomic::AtomicBool,
@@ -32,6 +32,7 @@ fn scan(image: &[u8]) -> Vec<Found> {
     scan_unused_reader(
         &mut Cursor::new(image),
         image.len() as u64,
+        ScanMedia::ALL,
         &AtomicBool::new(false),
         |event| {
             if let Event::Found(file) = event {

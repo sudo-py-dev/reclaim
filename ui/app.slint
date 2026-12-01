@@ -58,6 +58,8 @@ export global Strings {
     in-out property <string> select-all: "Select all";
     in-out property <string> choose-a-source: "Choose a source";
     in-out property <string> choose-a-source-above: "Choose a source above to start scanning.";
+    in-out property <string> file-types-to-scan-for: "File types to scan for";
+    in-out property <string> choose-at-least-one-file-type: "Choose at least one file type to scan for.";
     in-out property <string> scan-stopped-before-finding: "The scan stopped before finding any files. See the details below.";
     in-out property <string> minimize: "Minimize";
     in-out property <string> maximize: "Maximize";
@@ -408,6 +410,35 @@ component TickBox inherits Rectangle {
         enabled: root.enabled; mouse-cursor: pointer;
         clicked => { if root.tab-stop { focus.focus(); } root.toggled(); }
     }
+}
+
+// A file type the next scan searches for, shown as a toggle.
+component MediaChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+    preferred-width: caption.preferred-width + 24px;
+    horizontal-stretch: 0; height: 28px; border-radius: 14px;
+    forward-focus: focus;
+    accessible-role: checkbox; accessible-label: root.label; accessible-enabled: root.enabled;
+    accessible-checkable: true; accessible-checked: root.checked;
+    accessible-action-default => { if root.enabled { root.toggled(); } }
+    background: root.checked ? Palette.primary : touch.has-hover && root.enabled ? Palette.line : Palette.surface;
+    border-width: focus.ring ? 2px : 1px;
+    border-color: focus.ring ? Palette.accent : root.checked ? Palette.primary : Palette.line;
+    opacity: root.enabled ? 1 : 0.6;
+    animate background { duration: 120ms; }
+    Row { padding-left: 12px; padding-right: 12px;
+        caption := Label { text: root.label; color: root.checked ? white : Palette.ink; font-size: 12px; }
+    }
+    focus := KeyFocus { enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return { root.toggled(); return accept; }
+            return reject;
+        }
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { focus.focus(); root.toggled(); } }
 }
 
 // Search box with a leading search icon and, once something is typed, a clear button.
@@ -831,6 +862,9 @@ export component AppWindow inherits Window {
     in-out property <bool> update-check-feedback;
     Timer { interval: 700ms; running: root.update-check-feedback; triggered => { root.update-check-feedback = false; } }
     in property <bool> can-scan;
+    // Whether the next scan searches for each file type, in the order of the chips below.
+    in property <[bool]> media-types;
+    callback toggle-media(int);
     in property <bool> can-recover;
     // Recovery runs on its own, also while a scan continues.
     in property <bool> recovering;
@@ -1075,6 +1109,18 @@ export component AppWindow inherits Window {
                         }
                         Action { height: 40px; text: Strings.quick-check; enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
                         Action { height: 40px; text: Strings.start-scanning; icon: @image-url("icons/search.svg"); primary: true; enabled: root.can-scan; clicked => { root.scan(); } }
+                    }
+                    VerticalLayout { spacing: 6px;
+                        SectionLabel { text: Strings.file-types-to-scan-for; }
+                        FlexboxLayout {
+                            flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                            flex-wrap: wrap; spacing: 6px;
+                            for name[i] in [Strings.pictures, Strings.documents, Strings.archives, Strings.audio, Strings.video, Strings.applications, Strings.icons] : MediaChip {
+                                label: name; checked: root.media-types[i]; enabled: !root.busy;
+                                toggled => { root.toggle-media(i); }
+                            }
+                        }
+                        if !root.media-types[0] && !root.media-types[1] && !root.media-types[2] && !root.media-types[3] && !root.media-types[4] && !root.media-types[5] && !root.media-types[6] : Label { text: Strings.choose-at-least-one-file-type; color: Palette.secondary; font-size: 12px; wrap: word-wrap; }
                     }
                     if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : HorizontalLayout { spacing: 8px;
                         if !Locale.rtl : VerticalLayout { alignment: start; padding-top: 1px; Image { source: @image-url("icons/warning.svg"); width: 16px; height: 16px; colorize: Palette.danger; } }

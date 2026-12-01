@@ -302,6 +302,8 @@
   "License": "Licence",
   "Read the MIT License": "Lire la licence MIT",
   "Choose a source above to start scanning.": "Choisissez une source ci-dessus pour lancer l’analyse.",
+  "File types to scan for": "Types de fichiers à analyser",
+  "Choose at least one file type to scan for.": "Choisissez au moins un type de fichier à analyser.",
   "No files were found. Try another source.": "Aucun fichier trouvé. Essayez une autre source.",
   "Encrypted and unlocked: choose the volume inside": "Chiffré et déverrouillé: choisissez le volume qu’il contient",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "Utilisé par le système en cours d’exécution. Des écritures pendant l’analyse peuvent écraser les fichiers que vous voulez récupérer.",

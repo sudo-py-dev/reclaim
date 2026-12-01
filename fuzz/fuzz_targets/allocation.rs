@@ -14,6 +14,7 @@ fuzz_target!(|data: &[u8]| {
         let _result = reclaim::scan_unused_reader(
             &mut source,
             data.len() as u64,
+            reclaim::ScanMedia::ALL,
             &AtomicBool::new(false),
             |event| match event {
                 Event::UnusedSpace { bytes, .. } => {

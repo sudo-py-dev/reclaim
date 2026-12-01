@@ -124,6 +124,7 @@ pub(crate) fn scan(
     mut event: impl FnMut(Event),
     buffer_size: usize,
     area_end: &dyn Fn(u64) -> u64,
+    media: crate::ScanMedia,
 ) -> io::Result<()> {
     let damage = Rc::new(RefCell::new(Damage::default()));
     let mut reader = Reader {
@@ -153,6 +154,7 @@ pub(crate) fn scan(
                 .next_back()
                 .is_none_or(|(_, &stop)| offset >= stop)
         }),
+        media,
     );
     for (offset, bytes) in damage.borrow_mut().pending.drain(..) {
         event(Event::Unreadable { offset, bytes });

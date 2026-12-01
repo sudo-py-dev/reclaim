@@ -50,6 +50,69 @@ pub fn category_index(kind: &str) -> usize {
     }
 }
 
+/// The file categories a scan searches for. Bit `i` selects
+/// `FILE_CATEGORIES[i]`; bit 0 is never set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanMedia(u8);
+
+fn category_bit(category: usize) -> u8 {
+    u32::try_from(category)
+        .ok()
+        .and_then(|shift| 1u8.checked_shl(shift))
+        .unwrap_or(0)
+}
+
+fn category_mask(categories: &[usize]) -> u8 {
+    categories
+        .iter()
+        .fold(0, |mask, &category| mask | category_bit(category))
+}
+
+impl ScanMedia {
+    const MASK: u8 = 0b1111_1110;
+    /// Every category, and the kinds that belong to none.
+    pub const ALL: Self = Self(Self::MASK);
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::MASK)
+    }
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub fn contains(self, category: usize) -> bool {
+        self.0 & category_bit(category) != 0
+    }
+    #[must_use]
+    pub fn toggled(self, category: usize) -> Self {
+        Self::from_bits(self.0 ^ category_bit(category))
+    }
+    /// Whether a file of this kind belongs to a selected category.
+    pub fn allows_kind(self, kind: &str) -> bool {
+        self == Self::ALL || self.contains(category_index(kind))
+    }
+    /// Whether a carving signature can yield a file in a selected category.
+    /// Containers hold several kinds, so they match each category they may produce.
+    fn allows_signature(self, ext: &str) -> bool {
+        let categories = match ext {
+            "zip" => category_mask(&[2, 3, 6]),
+            "cfb" => category_mask(&[2, 6]),
+            "riff" => category_mask(&[1, 4, 5]),
+            "ogg" => category_mask(&[4, 5]),
+            "xar" => category_mask(&[3, 6]),
+            "ebml" => category_mask(&[5]),
+            "pe" => category_mask(&[6]),
+            other => match category_index(other) {
+                0 => Self::MASK,
+                category => category_bit(category),
+            },
+        };
+        self.0 & categories != 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Validation {
     ImageDecoded,
@@ -355,19 +418,22 @@ static MP4_FORMAT: Format = Format {
     tail: b"",
     ext: "mp4",
 };
-fn detect_format(bytes: &[u8]) -> Option<&'static Format> {
+fn detect_format(bytes: &[u8], media: ScanMedia) -> Option<&'static Format> {
     let mut bucket = SIGNATURE_BUCKETS[*bytes.first()? as usize];
     while bucket != 0 {
         let index = bucket.trailing_zeros() as usize;
         bucket &= bucket - 1;
         let format = &FORMATS[index];
-        if bytes.starts_with(format.head) && formats::plausible(format.ext, bytes) {
+        if bytes.starts_with(format.head)
+            && media.allows_signature(format.ext)
+            && formats::plausible(format.ext, bytes)
+        {
             return Some(format);
         }
     }
-    if large::is_mp4_head(bytes) {
+    if media.allows_signature("mp4") && large::is_mp4_head(bytes) {
         Some(&MP4_FORMAT)
-    } else if bytes.get(257..262) == Some(b"ustar".as_slice()) {
+    } else if media.allows_signature("tar") && bytes.get(257..262) == Some(b"ustar".as_slice()) {
         Some(&TAR_FORMAT)
     } else {
         None
@@ -934,14 +1000,22 @@ pub fn scan(path: &Path, cancel: &AtomicBool, event: impl FnMut(Event)) -> io::R
 
 /// Search only free allocation clusters in a supported formatted volume.
 /// Filesystem metadata is read to establish the map. Unsupported maps fail
-/// without falling back to occupied-space carving.
+/// without falling back to occupied-space carving. Only files in a category
+/// selected by `media` are searched for and reported.
 pub fn scan_unused_reader(
     input: &mut (impl Read + Seek),
     total: u64,
+    media: ScanMedia,
     cancel: &AtomicBool,
-    event: impl FnMut(Event),
+    mut event: impl FnMut(Event),
 ) -> io::Result<()> {
-    allocation::scan(input, total, cancel, event)
+    if media.is_empty() {
+        return Ok(());
+    }
+    allocation::scan(input, total, media, cancel, |found| match found {
+        Event::Found(file) if !media.allows_kind(file.kind) => {}
+        other => event(other),
+    })
 }
 
 pub fn scan_reader(
@@ -958,7 +1032,7 @@ pub(crate) fn scan_reader_with_buffer(
     event: impl FnMut(Event),
     buffer_size: usize,
 ) -> io::Result<()> {
-    scan_reader_with_filter(file, cancel, event, buffer_size, None)
+    scan_reader_with_filter(file, cancel, event, buffer_size, None, ScanMedia::ALL)
 }
 
 pub(crate) fn scan_reader_with_filter(
@@ -967,6 +1041,7 @@ pub(crate) fn scan_reader_with_filter(
     mut event: impl FnMut(Event),
     buffer_size: usize,
     readable: Option<&dyn Fn(u64, u64) -> bool>,
+    media: ScanMedia,
 ) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
     let mut buffer = vec![0; buffer_size.clamp(262, 1024 * 1024)];
@@ -1031,7 +1106,7 @@ pub(crate) fn scan_reader_with_filter(
                     event(Event::Found(found));
                 }
             }
-            let mut next_format = detect_format(&carry[i..]);
+            let mut next_format = detect_format(&carry[i..], media);
             while let Some(fmt) = next_format.take() {
                 // Read candidate independently so the main streaming buffer stays bounded.
                 let offset = base + i as u64;
@@ -1628,12 +1703,25 @@ mod tests {
     }
 
     #[test]
+    fn scan_media_selects_categories() {
+        let pictures = ScanMedia::from_bits(0).toggled(1);
+        assert!(pictures.contains(1) && !pictures.contains(2));
+        assert!(pictures.toggled(1).is_empty());
+        assert!(ScanMedia::from_bits(1).is_empty());
+        assert!(pictures.allows_kind("png") && !pictures.allows_kind("pdf"));
+        assert!(ScanMedia::ALL.allows_kind("pdf"));
+        assert!(detect_format(b"\x89PNG\r\n\x1a\n", pictures).is_some());
+        assert!(detect_format(b"%PDF-1.7\n", pictures).is_none());
+        assert!(detect_format(b"PK\x03\x04", ScanMedia::from_bits(0).toggled(3)).is_some());
+    }
+
+    #[test]
     fn signature_dispatch_covers_every_format_and_partial_header() {
         for format in FORMATS {
-            let selected = detect_format(format.head).unwrap();
+            let selected = detect_format(format.head, ScanMedia::ALL).unwrap();
             assert!(std::ptr::eq(selected, format));
             for length in 0..format.head.len() {
-                assert!(detect_format(&format.head[..length]).is_none());
+                assert!(detect_format(&format.head[..length], ScanMedia::ALL).is_none());
             }
         }
     }

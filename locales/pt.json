@@ -302,6 +302,8 @@
   "{} selected": "{} selecionados",
   "{} selected (one)": "{} selecionado",
   "Choose a source above to start scanning.": "Escolha uma fonte acima para iniciar a varredura.",
+  "File types to scan for": "Tipos de arquivo para varrer",
+  "Choose at least one file type to scan for.": "Escolha pelo menos um tipo de arquivo para varrer.",
   "No files were found. Try another source.": "Nenhum arquivo foi encontrado. Tente outra fonte.",
   "Encrypted and unlocked: choose the volume inside": "Criptografado e desbloqueado: escolha o volume interno",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "Em uso pelo sistema em execução. Gravações durante a varredura podem sobrescrever os arquivos que você quer recuperar.",

@@ -390,6 +390,7 @@ fn to_usize_min(length: u64) -> usize {
 pub(crate) fn scan(
     input: &mut (impl Read + Seek),
     total: u64,
+    media: crate::ScanMedia,
     cancel: &AtomicBool,
     mut event: impl FnMut(crate::Event),
 ) -> io::Result<()> {
@@ -508,6 +509,7 @@ pub(crate) fn scan(
                 stream_start.saturating_add(length)
             })
         },
+        media,
     )?;
     if limited {
         return Err(invalid(
