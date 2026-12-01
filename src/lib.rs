@@ -944,12 +944,15 @@ pub fn scan_unused_reader(
     allocation::scan(input, total, cancel, event)
 }
 
+/// Read size for scans: fewer, larger reads keep slow devices streaming.
+pub(crate) const SCAN_BUFFER: usize = 4 * 1024 * 1024;
+
 pub fn scan_reader(
     file: &mut (impl Read + Seek),
     cancel: &AtomicBool,
     event: impl FnMut(Event),
 ) -> io::Result<()> {
-    scan_reader_with_buffer(file, cancel, event, 1024 * 1024)
+    scan_reader_with_buffer(file, cancel, event, SCAN_BUFFER)
 }
 
 pub(crate) fn scan_reader_with_buffer(
@@ -969,7 +972,7 @@ pub(crate) fn scan_reader_with_filter(
     readable: Option<&dyn Fn(u64, u64) -> bool>,
 ) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
-    let mut buffer = vec![0; buffer_size.clamp(262, 1024 * 1024)];
+    let mut buffer = vec![0; buffer_size.clamp(262, SCAN_BUFFER)];
     let mut carry = Vec::new();
     let signature_length = FORMATS
         .iter()
@@ -989,9 +992,6 @@ pub(crate) fn scan_reader_with_filter(
         carry.extend_from_slice(&buffer[..n]);
         let mut i = 0;
         while (n == 0 && i < carry.len()) || i + signature_length <= carry.len() {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(());
-            }
             if base + (i as u64) < skip_until {
                 i = to_usize((skip_until - base).min(carry.len() as u64));
                 continue;

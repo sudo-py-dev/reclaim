@@ -383,9 +383,9 @@ fn subtract(ranges: &[(u64, u64)], owned: &[(u64, u64)]) -> Vec<(u64, u64)> {
     }
     kept
 }
-/// A read buffer no bigger than the space to scan, at most 1 MiB.
+/// A read buffer no bigger than the space to scan.
 fn to_usize_min(length: u64) -> usize {
-    crate::bytes::to_usize(length.min(1024 * 1024))
+    crate::bytes::to_usize(length.min(crate::SCAN_BUFFER as u64))
 }
 pub(crate) fn scan(
     input: &mut (impl Read + Seek),
