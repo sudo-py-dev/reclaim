@@ -183,6 +183,6 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "stop was never seen");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(monitor.take_update().is_err());
+        assert!(matches!(monitor.take_update(), Err(Stopped)));
     }
 }
