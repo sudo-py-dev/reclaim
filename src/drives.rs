@@ -245,9 +245,34 @@ fn open_via_desktop(path: &Path) -> io::Result<File> {
     request().map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, format!("Could not get read-only drive access: {e}. Allow the desktop authentication prompt and try again. If no prompt appears, check that UDisks2 and a polkit authentication agent are installed, or open a disk image.")))
 }
 
+/// How a drive's own health report reads, as one verdict. A later variant is worse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Health {
+    #[default]
+    Unknown,
+    Good,
+    Warning,
+    Critical,
+}
+impl Health {
+    /// The level the window shows: 0 unknown, 1 good, 2 warning, 3 critical.
+    pub(crate) fn level(self) -> i32 {
+        match self {
+            Self::Unknown => 0,
+            Self::Good => 1,
+            Self::Warning => 2,
+            Self::Critical => 3,
+        }
+    }
+    /// Keeps the worse of the two.
+    pub(crate) fn raise(&mut self, other: Self) {
+        *self = (*self).max(other);
+    }
+}
+
 /// Decode a complete `NVMe` SMART/Health log page (log identifier 02h).
 #[cfg(any(windows, target_os = "macos", test))]
-fn nvme_health(data: &[u8]) -> Option<(String, String)> {
+fn nvme_health(data: &[u8]) -> Option<(Health, String, String)> {
     use crate::drive_check::field;
     let data = data.get(..512)?;
     let &[warning, low, high, spare, threshold, used, ..] = data else {
@@ -255,6 +280,13 @@ fn nvme_health(data: &[u8]) -> Option<(String, String)> {
     };
     let temp = u16::from_le_bytes([low, high]);
     let errors = u128::from_le_bytes(data.get(160..176)?.try_into().ok()?);
+    let health = if warning != 0 {
+        Health::Critical
+    } else if errors > 0 || used >= 90 || spare <= threshold {
+        Health::Warning
+    } else {
+        Health::Good
+    };
     let mut summary = vec![if warning == 0 {
         reclaim::i18n::t("NVMe · no critical warnings reported")
     } else {
@@ -269,6 +301,7 @@ fn nvme_health(data: &[u8]) -> Option<(String, String)> {
     summary.push(field("Estimated endurance used", format!("{used}%")));
     summary.push(field("Media errors", errors));
     Some((
+        health,
         summary.join("\n"),
         format!(
             "CriticalWarning=0x{warning:02x}  Temperature={temp} K  AvailableSpare={spare}%  SpareThreshold={threshold}%"
@@ -284,7 +317,8 @@ mod health_tests {
         page[..6].copy_from_slice(&[4, 0x30, 1, 99, 10, 101]);
         let errors = (1u128 << 80) + 5;
         page[160..176].copy_from_slice(&errors.to_le_bytes());
-        let (report, raw) = super::nvme_health(&page).unwrap();
+        let (health, report, raw) = super::nvme_health(&page).unwrap();
+        assert_eq!(health, super::Health::Critical);
         assert!(report.contains("31 °C") && report.contains("101%"));
         assert!(report.contains(&errors.to_string()) && raw.contains("0x04"));
         assert!(super::nvme_health(&page[..511]).is_none());
@@ -416,6 +450,6 @@ pub(crate) fn inventory(_: bool) -> Result<Vec<Drive>, String> {
 }
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-pub(crate) fn health(_: &Path) -> Option<(String, String)> {
+pub(crate) fn health(_: &Path) -> Option<(Health, String, String)> {
     None
 }

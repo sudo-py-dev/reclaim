@@ -60,6 +60,10 @@ export global Strings {
     in-out property <string> choose-a-source-above: "Choose a source above to start scanning.";
     in-out property <string> file-types-to-scan-for: "File types to scan for";
     in-out property <string> choose-at-least-one-file-type: "Choose at least one file type to scan for.";
+    in-out property <string> verdict-good: "Healthy. The drive reports no problems.";
+    in-out property <string> verdict-warning: "Attention. The drive reports wear or errors. Back up your files soon.";
+    in-out property <string> verdict-critical: "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.";
+    in-out property <string> verdict-unknown: "Health unknown. This drive does not share health data.";
     in-out property <string> scan-stopped-before-finding: "The scan stopped before finding any files. See the details below.";
     in-out property <string> minimize: "Minimize";
     in-out property <string> maximize: "Maximize";
@@ -162,6 +166,11 @@ export global Palette {
     out property <color> danger: dark ? #ff9e97 : #b42318;
     // Soft red behind a warning icon, as tint is behind the blue ones.
     out property <color> danger-tint: dark ? #3b2224 : #fdecea;
+    // Healthy and cautionary counterparts for the drive check verdict.
+    out property <color> good: dark ? #7fe0a8 : #067647;
+    out property <color> good-tint: dark ? #17301f : #e7f6ee;
+    out property <color> warn: dark ? #fdb36a : #93370d;
+    out property <color> warn-tint: dark ? #3a2a16 : #fef4e6;
     // Filled Stop buttons. White text keeps at least 4.5:1 on each state, and
     // the dark fill keeps 3:1 against the card it sits on.
     out property <color> stop: dark ? #d13c30 : #c42b1c;
@@ -317,6 +326,26 @@ component WarningNote inherits Rectangle {
         if !Locale.rtl : WarningIcon {}
         Label { text: root.text; color: Palette.danger; font-size: 12px; wrap: root.wrap ? TextWrap.word-wrap : TextWrap.no-wrap; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: 1; }
         if Locale.rtl : WarningIcon {}
+    }
+}
+component VerdictIcon inherits VerticalLayout {
+    in property <int> level;
+    alignment: center; horizontal-stretch: 0;
+    Image { width: 22px; height: 22px;
+        source: root.level == 2 || root.level == 3 ? @image-url("icons/warning.svg") : @image-url("icons/shield.svg");
+        colorize: root.level == 1 ? Palette.good : root.level == 2 ? Palette.warn : root.level == 3 ? Palette.danger : Palette.accent;
+    }
+}
+// The drive check's answer in one plain sentence, tinted by how serious it is.
+component VerdictBanner inherits Rectangle {
+    in property <int> level;
+    in property <string> text;
+    border-radius: 10px;
+    background: root.level == 1 ? Palette.good-tint : root.level == 2 ? Palette.warn-tint : root.level == 3 ? Palette.danger-tint : Palette.tint;
+    HorizontalLayout { padding: 14px; spacing: 12px;
+        if !Locale.rtl : VerdictIcon { level: root.level; }
+        Label { text: root.text; color: Palette.ink; font-size: 14px; font-weight: 600; wrap: word-wrap; vertical-alignment: center; min-width: 0px; horizontal-stretch: 1; }
+        if Locale.rtl : VerdictIcon { level: root.level; }
     }
 }
 component SectionLabel inherits Label { color: Palette.muted; font-size: 11px; font-weight: 700; letter-spacing: Locale.rtl ? 0px : 0.4px; }
@@ -953,6 +982,7 @@ export component AppWindow inherits Window {
     in property <bool> sector-loading;
     callback check-drive(); callback open-partition(int); callback clear-partition();
     in property <bool> can-check;
+    in property <int> check-verdict;
     in property <bool> check-running;
     in property <bool> partition-loading;
     in property <string> check-overview;
@@ -1152,6 +1182,9 @@ export component AppWindow inherits Window {
             }
             if root.page == 3 : VerticalLayout { spacing: 12px;
                 Card { vertical-stretch: 1; ScrollView { VerticalLayout { padding: 16px; spacing: 12px; alignment: start;
+                    if !root.check-running : VerdictBanner { level: root.check-verdict;
+                        text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
+                    }
                     SectionLabel { text: Strings.selected-source; }
                     Body { text: root.check-overview; color: Palette.ink; }
                     if root.check-running : Body { text: Strings.checking-drive; }

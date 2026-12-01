@@ -7,6 +7,7 @@ use std::{fmt::Write as _, fs::File, io, path::Path};
 pub(crate) struct Report {
     pub overview: String,
     pub health: String,
+    pub verdict: drives::Health,
     pub raw: String,
     pub layout: String,
     pub findings: Vec<(u64, String)>,
@@ -177,7 +178,8 @@ pub(crate) fn check(path: &Path, selected: Option<&Drive>) -> Report {
                 .ok();
             }
         }
-        if let Some((health, raw)) = drives::health(&physical.unwrap_or(d).path) {
+        if let Some((verdict, health, raw)) = drives::health(&physical.unwrap_or(d).path) {
+            report.verdict = verdict;
             report.health = health.lines().map(i18n::t).collect::<Vec<_>>().join("\n");
             report.raw = raw;
         } else {

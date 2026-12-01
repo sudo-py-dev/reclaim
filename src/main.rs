@@ -663,6 +663,7 @@ impl Reclaim {
             Ok(CheckResult::Source(report)) => {
                 ui.set_check_overview(report.overview.as_str().into());
                 ui.set_check_health(report.health.as_str().into());
+                ui.set_check_verdict(report.verdict.level());
                 ui.set_check_raw(report.raw.as_str().into());
                 ui.set_check_layout(report.layout.as_str().into());
                 ui.set_check_partitions(ModelRc::new(VecModel::from(
@@ -722,6 +723,7 @@ impl Reclaim {
             Err(mpsc::TryRecvError::Disconnected) => {
                 ui.set_check_layout(i18n::t("Drive check interrupted").into());
                 ui.set_check_health("".into());
+                ui.set_check_verdict(0);
                 ui.set_check_raw("".into());
                 ui.set_check_partitions(ModelRc::default());
             }

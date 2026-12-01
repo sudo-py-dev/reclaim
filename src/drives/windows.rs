@@ -385,7 +385,7 @@ fn win32_len(len: usize) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-pub(crate) fn health(path: &Path) -> Option<(String, String)> {
+pub(crate) fn health(path: &Path) -> Option<(super::Health, String, String)> {
     use windows_sys::Win32::System::Ioctl::IOCTL_STORAGE_PREDICT_FAILURE;
     let file = open(path.to_str()?)?;
     // STORAGE_PROPERTY_QUERY + STORAGE_PROTOCOL_SPECIFIC_DATA, NVMe SMART log page 2.
@@ -407,6 +407,11 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
     let data = query(&file, IOCTL_STORAGE_PREDICT_FAILURE, &[])?;
     let code = u32_at(&data, 0)?;
     Some((
+        if code == 0 {
+            super::Health::Good
+        } else {
+            super::Health::Critical
+        },
         if code == 0 {
             "SMART · no failure predicted"
         } else {

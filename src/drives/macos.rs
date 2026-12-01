@@ -584,7 +584,7 @@ fn nvme_log(entry: u32) -> Option<[u8; 512]> {
     result
 }
 
-pub(crate) fn health(path: &std::path::Path) -> Option<(String, String)> {
+pub(crate) fn health(path: &std::path::Path) -> Option<(super::Health, String, String)> {
     let name = CString::new(path.file_name()?.to_str()?).ok()?;
     // SAFETY: the default allocator is selected with a null pointer.
     let session = Cf(unsafe { DASessionCreate(ptr::null()) });
@@ -611,7 +611,13 @@ pub(crate) fn health(path: &std::path::Path) -> Option<(String, String)> {
         }
         // audit-allow(I18N-MISSING): IOKit property key.
         if let Some(status) = string(property(entry.0, "SMART Status").0) {
+            let verdict = match status.as_str() {
+                "Verified" => super::Health::Good,
+                "Failing" => super::Health::Critical,
+                _ => super::Health::Unknown,
+            };
             return Some((
+                verdict,
                 format!("SMART · {status}"),
                 format!("IOKit SMART Status={status}"),
             ));

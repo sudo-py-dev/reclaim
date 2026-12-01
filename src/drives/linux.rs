@@ -474,7 +474,7 @@ fn whole_disks(node: &Path) -> Option<HashSet<PathBuf>> {
     (!disks.is_empty()).then_some(disks)
 }
 
-pub(crate) fn health(path: &Path) -> Option<(String, String)> {
+pub(crate) fn health(path: &Path) -> Option<(super::Health, String, String)> {
     use std::fmt::Write as _;
     use zbus::{
         blocking::{Connection, Proxy},
@@ -516,6 +516,11 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
         let warnings = nvme
             .get_property::<Vec<String>>("SmartCriticalWarning")
             .ok()?;
+        let mut verdict = if warnings.is_empty() {
+            super::Health::Good
+        } else {
+            super::Health::Critical
+        };
         let mut summary = if warnings.is_empty() {
             "NVMe · no critical warnings reported".into()
         } else {
@@ -543,6 +548,9 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
                 match key.as_str() {
                     "percent_used" => {
                         if let Ok(n) = u8::try_from(&v) {
+                            if n >= 90 {
+                                verdict.raise(super::Health::Warning);
+                            }
                             write!(
                                 summary,
                                 "\n{}",
@@ -556,6 +564,9 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
                     }
                     "media_errors" => {
                         if let Ok(n) = u64::try_from(&v) {
+                            if n > 0 {
+                                verdict.raise(super::Health::Warning);
+                            }
                             write!(
                                 summary,
                                 "\n{}",
@@ -569,7 +580,7 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
                 write!(raw, "\n{key} · {v:?}").ok();
             }
         }
-        return Some((summary, raw));
+        return Some((verdict, summary, raw));
     }
     let ata = Proxy::new(
         &bus,
@@ -585,7 +596,13 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
     if updated == 0 {
         return None;
     }
-    let mut summary = if ata.get_property::<bool>("SmartFailing").ok()? {
+    let failing = ata.get_property::<bool>("SmartFailing").ok()?;
+    let mut verdict = if failing {
+        super::Health::Critical
+    } else {
+        super::Health::Good
+    };
+    let mut summary = if failing {
         "SMART · drive predicts failure".to_owned()
     } else {
         "SMART · no failure predicted".to_owned()
@@ -603,6 +620,9 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
     if let Ok(n) = ata.get_property::<i64>("SmartNumBadSectors")
         && n >= 0
     {
+        if n > 0 {
+            verdict.raise(super::Health::Warning);
+        }
         write!(summary, "\n{}", crate::drive_check::field("Bad sectors", n)).ok();
     }
     let mut raw = format!("SmartUpdated={updated} (Unix time)");
@@ -615,7 +635,7 @@ pub(crate) fn health(path: &Path) -> Option<(String, String)> {
             .ok();
         }
     }
-    Some((summary, raw))
+    Some((verdict, summary, raw))
 }
 
 #[cfg(test)]
