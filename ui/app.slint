@@ -305,6 +305,20 @@ component Row inherits FlexboxLayout {
     flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
     flex-wrap: no-wrap; alignment: stretch; cross-axis-alignment: center;
 }
+component WarningIcon inherits VerticalLayout {
+    alignment: center; horizontal-stretch: 0;
+    Image { source: @image-url("icons/warning.svg"); width: 14px; height: 14px; colorize: Palette.danger; }
+}
+component WarningNote inherits Rectangle {
+    in property <string> text;
+    in property <bool> wrap;
+    background: Palette.danger-tint; border-radius: 6px;
+    HorizontalLayout { padding: 5px; padding-left: 8px; padding-right: 8px; spacing: 6px;
+        if !Locale.rtl : WarningIcon {}
+        Label { text: root.text; color: Palette.danger; font-size: 12px; wrap: root.wrap ? TextWrap.word-wrap : TextWrap.no-wrap; overflow: elide; vertical-alignment: center; min-width: 0px; horizontal-stretch: 1; }
+        if Locale.rtl : WarningIcon {}
+    }
+}
 component SectionLabel inherits Label { color: Palette.muted; font-size: 11px; font-weight: 700; letter-spacing: Locale.rtl ? 0px : 0.4px; }
 component Body inherits Label { color: Palette.muted; font-size: 13px; wrap: word-wrap; }
 component Divider inherits Rectangle { height: 1px; background: Palette.line; vertical-stretch: 0; }
@@ -1022,21 +1036,23 @@ export component AppWindow inherits Window {
                 }
                 // Sized to its rows so the action bar sits right under a short list;
                 // a long list fills the space and scrolls. Rows are 48px + 4px gaps,
-                // and a row with a warning is one 18px line taller.
-                Card { vertical-stretch: 1000; max-height: root.drives.length == 0 ? 220px : root.drives.length * 52px + root.drive-warnings * 18px + 12px;
+                // and a row with a warning is one 24px note taller.
+                Card { vertical-stretch: 1000; max-height: root.drives.length == 0 ? 220px : root.drives.length * 52px + root.drive-warnings * 24px + 12px;
                     if root.drives.length == 0 : EmptyState { text: Strings.no-drives-found-open-a; icon: @image-url("icons/drive.svg"); }
                     if root.drives.length > 0 : ScrollView { VerticalLayout { padding: 8px; spacing: 4px; alignment: start;
                         for drive[i] in root.drives : Rectangle {
                             // Entries opened from another one (an unlocked container, a volume
                             // inside it) are indented under it, with an elbow from its radio.
                             private property <length> indent: drive.depth * 26px;
-                            height: drive.warning != "" ? 66px : 48px; border-radius: Metrics.radius;
+                            height: drive.warning != "" ? 72px : 48px; border-radius: Metrics.radius;
                             background: root.selected-drive == i ? Palette.selected : area.has-hover ? Palette.hover : transparent;
                             animate background { duration: 120ms; }
                             if drive.depth > 0 : Rectangle {
                                 private property <length> lead: 8px + (drive.depth - 1) * 26px + 8px;
+                                // From the bottom of the radio above to the middle of this row.
+                                private property <length> above: (root.drives[i - 1].warning != "" ? 36px : 24px) - 5px;
                                 x: Locale.rtl ? parent.width - self.lead - self.width : self.lead;
-                                y: -4px; width: 14px; height: 28px;
+                                y: -self.above; width: 14px; height: self.above + (drive.warning != "" ? 36px : 24px);
                                 Rectangle { x: Locale.rtl ? parent.width - 1px : 0px; y: 0px; width: 1px; height: parent.height; background: Palette.line; }
                                 Rectangle { x: 0px; y: parent.height - 1px; width: parent.width; height: 1px; background: Palette.line; }
                             }
@@ -1061,15 +1077,12 @@ export component AppWindow inherits Window {
                                     Row { spacing: 6px;
                                         Label { text: drive.name; color: drive.icon != DriveIcon.phone ? Palette.ink : Palette.muted; font-size: 14px; font-weight: 500; overflow: elide; min-width: 0px; horizontal-stretch: 0; }
                                         if drive.device != "" : DeviceTag { text: drive.device; }
+                                        Label { text: drive.size; color: Palette.muted; font-size: 12px; vertical-alignment: center; horizontal-stretch: 0; }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
                                     Label { text: drive.detail; color: Palette.muted; font-size: 12px; overflow: elide; }
-                                    if drive.warning != "" : Row { spacing: 4px; padding-top: 2px;
-                                        Image { source: @image-url("icons/warning.svg"); width: 13px; height: 13px; colorize: Palette.danger; }
-                                        Label { text: drive.warning; color: Palette.danger; font-size: 12px; overflow: elide; min-width: 0px; horizontal-stretch: 1; }
-                                    }
+                                    if drive.warning != "" : WarningNote { height: 24px; text: drive.warning; }
                                 }
-                                Label { text: drive.size; color: Palette.muted; font-size: 13px; vertical-alignment: center; }
                             }
                             forward-focus: drive-focus;
                             // Phones still take focus, so keyboard and
@@ -1095,7 +1108,7 @@ export component AppWindow inherits Window {
                 }
                 // One action bar: what will be scanned, the button that scans it, and,
                 // only while something runs or failed, the scan status.
-                Card { vertical-stretch: 0; VerticalLayout { padding: 12px; padding-left: 16px; padding-right: 16px; spacing: 12px;
+                Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 14px;
                     Row { spacing: 16px;
                         VerticalLayout { horizontal-stretch: 1; min-width: 0px; spacing: 4px; alignment: center;
                             SectionLabel { text: Strings.selected-source; }
@@ -1110,7 +1123,8 @@ export component AppWindow inherits Window {
                         Action { height: 40px; text: Strings.quick-check; enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
                         Action { height: 40px; text: Strings.start-scanning; icon: @image-url("icons/search.svg"); primary: true; enabled: root.can-scan; clicked => { root.scan(); } }
                     }
-                    VerticalLayout { spacing: 6px;
+                    Divider {}
+                    VerticalLayout { spacing: 8px;
                         SectionLabel { text: Strings.file-types-to-scan-for; }
                         FlexboxLayout {
                             flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
@@ -1122,11 +1136,7 @@ export component AppWindow inherits Window {
                         }
                         if !root.media-types[0] && !root.media-types[1] && !root.media-types[2] && !root.media-types[3] && !root.media-types[4] && !root.media-types[5] && !root.media-types[6] : Label { text: Strings.choose-at-least-one-file-type; color: Palette.secondary; font-size: 12px; wrap: word-wrap; }
                     }
-                    if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : HorizontalLayout { spacing: 8px;
-                        if !Locale.rtl : VerticalLayout { alignment: start; padding-top: 1px; Image { source: @image-url("icons/warning.svg"); width: 16px; height: 16px; colorize: Palette.danger; } }
-                        selected-warning := Label { text: root.drives[root.selected-drive].warning; color: Palette.danger; font-size: 12px; wrap: word-wrap; min-width: 0px; horizontal-stretch: 1; }
-                        if Locale.rtl : VerticalLayout { alignment: start; padding-top: 1px; Image { source: @image-url("icons/warning.svg"); width: 16px; height: 16px; colorize: Palette.danger; } }
-                    }
+                    if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : WarningNote { wrap: true; text: root.drives[root.selected-drive].warning; }
                     if root.busy || root.error != "" : Divider {}
                     if root.busy || root.error != "" : ScanStatus { status: root.status; detail: root.scan-detail; error: root.error; needs-administrator: root.needs-administrator; restart-as-administrator => { root.restart-as-administrator(); } busy: root.busy; progress: root.progress; stop => { root.stop(); } }
                 } }
