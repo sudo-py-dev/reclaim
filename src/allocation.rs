@@ -455,7 +455,13 @@ pub(crate) fn scan_filtered(
     // Files rebuilt from records come first; carving must not list them again.
     let mut known = std::collections::HashSet::new();
     for file in std::mem::take(&mut plan.files) {
+        let valid_resident_mp4 = file.kind != "mp4"
+            || file
+                .resident_data
+                .as_deref()
+                .is_none_or(crate::is_valid_mp4_bytes);
         if media.allows_kind(file.kind)
+            && valid_resident_mp4
             && !(media.is_mp4_only() && file.validation == crate::Validation::Unverified)
         {
             // An unverified record's space is still carved; a newer file found

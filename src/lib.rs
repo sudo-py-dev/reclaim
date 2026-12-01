@@ -932,6 +932,15 @@ pub(crate) fn ftyp_box_bounds(bytes: &[u8]) -> Option<(usize, u64)> {
     ((8..=large::MAX_FTYP as u64).contains(&payload_len) && payload_len.is_multiple_of(4))
         .then_some((header_len, total_size))
 }
+pub(crate) fn is_valid_mp4_bytes(bytes: &[u8]) -> bool {
+    let Some((header_len, total_size)) = ftyp_box_bounds(bytes) else {
+        return false;
+    };
+    total_size <= bytes.len() as u64
+        && bytes
+            .get(header_len..to_usize(total_size))
+            .is_some_and(large::is_mp4_brand)
+}
 pub(crate) fn sniff_kind(head: &[u8]) -> Option<&'static str> {
     if formats::tar_entry_size(head).is_some() {
         return Some("tar");
@@ -1272,17 +1281,21 @@ pub(crate) fn scan_reader_with_mode(
                 file.seek(SeekFrom::Start(position))?;
                 if let Some((found, record_size)) = result?
                     && readable.is_none_or(|check| check(offset, record_size as u64))
+                    && media.allows_kind(found.kind)
+                    && (found.kind != "mp4"
+                        || found
+                            .resident_data
+                            .as_deref()
+                            .is_none_or(is_valid_mp4_bytes))
                 {
                     skip_until = offset + record_size as u64;
-                    if media.allows_kind(found.kind) {
-                        resident_bytes += to_usize(found.size);
-                        if resident_bytes > LIMIT {
-                            return Err(io::Error::other(
-                                "NTFS resident data limit reached (64 MiB). Available results can still be exported.",
-                            ));
-                        }
-                        event(Event::Found(found));
+                    resident_bytes += to_usize(found.size);
+                    if resident_bytes > LIMIT {
+                        return Err(io::Error::other(
+                            "NTFS resident data limit reached (64 MiB). Available results can still be exported.",
+                        ));
                     }
+                    event(Event::Found(found));
                 }
             }
             let mut next_format = detect_format_for(&carry[i..], media);

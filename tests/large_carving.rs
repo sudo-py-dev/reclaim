@@ -1393,3 +1393,212 @@ fn rejected_candidate_does_not_suppress_inner_allowed_files() {
     .unwrap();
     assert_eq!(found, vec![("pdf", pdf_offset)]);
 }
+
+fn ntfs_resident_record(record_number: u32, name: &str, payload: &[u8]) -> Vec<u8> {
+    let mut rec = vec![0u8; 1024];
+    rec[0..4].copy_from_slice(b"FILE");
+    rec[4..6].copy_from_slice(&48u16.to_le_bytes());
+    rec[6..8].copy_from_slice(&3u16.to_le_bytes());
+    rec[16..18].copy_from_slice(&1u16.to_le_bytes());
+    rec[20..22].copy_from_slice(&56u16.to_le_bytes());
+    rec[22..24].copy_from_slice(&0u16.to_le_bytes());
+    rec[28..32].copy_from_slice(&1024u32.to_le_bytes());
+    rec[44..48].copy_from_slice(&record_number.to_le_bytes());
+
+    // $STANDARD_INFORMATION (0x10)
+    let mut at = 56usize;
+    rec[at..at + 4].copy_from_slice(&0x10u32.to_le_bytes());
+    rec[at + 4..at + 8].copy_from_slice(&72u32.to_le_bytes());
+    rec[at + 16..at + 20].copy_from_slice(&48u32.to_le_bytes());
+    rec[at + 20..at + 22].copy_from_slice(&24u16.to_le_bytes());
+    at += 72;
+
+    // $FILE_NAME (0x30)
+    let utf16: Vec<u16> = name.encode_utf16().collect();
+    let fn_content_len = 66 + utf16.len() * 2;
+    let fn_attr_len = (24 + fn_content_len).next_multiple_of(8);
+    rec[at..at + 4].copy_from_slice(&0x30u32.to_le_bytes());
+    rec[at + 4..at + 8].copy_from_slice(&u32::try_from(fn_attr_len).unwrap().to_le_bytes());
+    rec[at + 16..at + 20].copy_from_slice(&u32::try_from(fn_content_len).unwrap().to_le_bytes());
+    rec[at + 20..at + 22].copy_from_slice(&24u16.to_le_bytes());
+    rec[at + 24..at + 32].copy_from_slice(&5u64.to_le_bytes());
+    rec[at + 24 + 40..at + 24 + 48].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+    rec[at + 24 + 48..at + 24 + 56].copy_from_slice(&(payload.len() as u64).to_le_bytes());
+    rec[at + 24 + 64] = u8::try_from(utf16.len()).unwrap();
+    rec[at + 24 + 65] = 1;
+    for (idx, unit) in utf16.iter().enumerate() {
+        let pos = at + 24 + 66 + idx * 2;
+        rec[pos..pos + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    at += fn_attr_len;
+
+    // Resident unnamed $DATA (0x80)
+    let data_attr_len = (24 + payload.len()).next_multiple_of(8);
+    rec[at..at + 4].copy_from_slice(&0x80u32.to_le_bytes());
+    rec[at + 4..at + 8].copy_from_slice(&u32::try_from(data_attr_len).unwrap().to_le_bytes());
+    rec[at + 16..at + 20].copy_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+    rec[at + 20..at + 22].copy_from_slice(&24u16.to_le_bytes());
+    rec[at + 24..at + 24 + payload.len()].copy_from_slice(payload);
+    at += data_attr_len;
+
+    rec[at..at + 4].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+    let used = u32::try_from(at + 8).unwrap();
+    rec[24..28].copy_from_slice(&used.to_le_bytes());
+
+    let usn = 1u16.to_le_bytes();
+    rec[48..50].copy_from_slice(&usn);
+    for (i, tail) in [510usize, 1022].into_iter().enumerate() {
+        let pair = [rec[tail], rec[tail + 1]];
+        rec[50 + i * 2..52 + i * 2].copy_from_slice(&pair);
+        rec[tail..tail + 2].copy_from_slice(&usn);
+    }
+    rec
+}
+
+#[test]
+fn resident_ntfs_mp4_records_validate_ftyp_and_brand_in_both_scan_paths() {
+    let valid_mp4_ftyp = mp4_box(b"ftyp", b"isom\0\0\x02\0isommp41");
+    let avif_ftyp = mp4_box(b"ftyp", b"avif\0\0\0\0avifmif1");
+    let mut truncated_mp4_ftyp = valid_mp4_ftyp.clone();
+    truncated_mp4_ftyp[0..4].copy_from_slice(&32u32.to_be_bytes());
+
+    let valid_rec = ntfs_resident_record(16, "clip.mp4", &valid_mp4_ftyp);
+    let avif_rec = ntfs_resident_record(17, "fake.mp4", &avif_ftyp);
+    let truncated_rec = ntfs_resident_record(18, "short.mp4", &truncated_mp4_ftyp);
+
+    // 1. Raw stream scan path (src/lib.rs): only valid MP4 brand & bounds is emitted.
+    let raw = [valid_rec.clone(), avif_rec.clone(), truncated_rec.clone()].concat();
+    for media in [ScanMedia::ALL, ScanMedia::MP4_ONLY] {
+        let mut found = Vec::new();
+        scan_reader_filtered(
+            &mut std::io::Cursor::new(&raw),
+            media,
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Found(file) = event {
+                    found.push((file.kind, file.original_name, file.offset));
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(found, vec![("mp4", Some("clip.mp4".to_owned()), 0)]);
+    }
+
+    // 2. Unused-space allocation path (src/allocation.rs): resident records in $MFT
+    //    must likewise validate MP4 ftyp bounds & brand.
+    let make_nonresident_data = |start_cluster: u16, clusters: u8, size: u64| {
+        let mut attr = vec![0u8; 72];
+        attr[0..4].copy_from_slice(&0x80u32.to_le_bytes());
+        attr[4..8].copy_from_slice(&72u32.to_le_bytes());
+        attr[8] = 1;
+        attr[24..32].copy_from_slice(&(u64::from(clusters) - 1).to_le_bytes());
+        attr[32..34].copy_from_slice(&64u16.to_le_bytes());
+        attr[40..48].copy_from_slice(&(u64::from(clusters) * 512).to_le_bytes());
+        attr[48..56].copy_from_slice(&size.to_le_bytes());
+        attr[56..64].copy_from_slice(&size.to_le_bytes());
+        let [lo, hi] = start_cluster.to_le_bytes();
+        attr[64..69].copy_from_slice(&[0x21, clusters, lo, hi, 0x00]);
+        attr
+    };
+    let make_system_record = |record_number: u32, attr: &[u8]| {
+        let mut rec = vec![0u8; 1024];
+        rec[0..4].copy_from_slice(b"FILE");
+        rec[4..6].copy_from_slice(&48u16.to_le_bytes());
+        rec[6..8].copy_from_slice(&3u16.to_le_bytes());
+        rec[16..18].copy_from_slice(&1u16.to_le_bytes());
+        rec[20..22].copy_from_slice(&56u16.to_le_bytes());
+        rec[22..24].copy_from_slice(&1u16.to_le_bytes());
+        rec[28..32].copy_from_slice(&1024u32.to_le_bytes());
+        rec[44..48].copy_from_slice(&record_number.to_le_bytes());
+        rec[56..56 + attr.len()].copy_from_slice(attr);
+        rec[56 + attr.len()..60 + attr.len()].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        let used = u32::try_from(56 + attr.len() + 8).unwrap();
+        rec[24..28].copy_from_slice(&used.to_le_bytes());
+        let usn = 1u16.to_le_bytes();
+        rec[48..50].copy_from_slice(&usn);
+        for (i, tail) in [510usize, 1022].into_iter().enumerate() {
+            let pair = [rec[tail], rec[tail + 1]];
+            rec[50 + i * 2..52 + i * 2].copy_from_slice(&pair);
+            rec[tail..tail + 2].copy_from_slice(&usn);
+        }
+        rec
+    };
+
+    let mut image = vec![0u8; 1024 * 1024];
+    image[0..3].copy_from_slice(b"\xeb\x52\x90");
+    image[3..11].copy_from_slice(b"NTFS    ");
+    image[11..13].copy_from_slice(&512u16.to_le_bytes());
+    image[13] = 1;
+    image[40..48].copy_from_slice(&2048u64.to_le_bytes());
+    image[48..56].copy_from_slice(&8u64.to_le_bytes());
+    image[56..64].copy_from_slice(&16u64.to_le_bytes());
+    image[64] = 0xf6;
+    image[68] = 0xf6;
+    image[510..512].copy_from_slice(b"\x55\xaa");
+
+    image[4096..5120]
+        .copy_from_slice(&make_system_record(0, &make_nonresident_data(8, 64, 32 * 1024)));
+    image[4096 + 6 * 1024..4096 + 7 * 1024]
+        .copy_from_slice(&make_system_record(6, &make_nonresident_data(80, 1, 256)));
+    image[80 * 512..80 * 512 + 12].fill(0xff);
+
+    image[4096 + 16 * 1024..4096 + 17 * 1024].copy_from_slice(&valid_rec);
+    image[4096 + 17 * 1024..4096 + 18 * 1024].copy_from_slice(&avif_rec);
+    image[4096 + 18 * 1024..4096 + 19 * 1024].copy_from_slice(&truncated_rec);
+
+    let len = image.len() as u64;
+    for media in [ScanMedia::ALL, ScanMedia::MP4_ONLY] {
+        let mut found = Vec::new();
+        scan_unused_reader_filtered(
+            &mut std::io::Cursor::new(&image),
+            len,
+            media,
+            &AtomicBool::new(false),
+            |event| {
+                if let Event::Found(file) = event {
+                    found.push((file.kind, file.original_name));
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(found, vec![("mp4", Some("clip.mp4".to_owned()))]);
+    }
+}
+
+#[test]
+fn rejected_ntfs_record_does_not_skip_embedded_allowed_files() {
+    let pdf = b"%PDF-1.7\nhello\n%%EOF";
+    let record = ntfs_resident_record(20, "blob.bin", pdf);
+
+    // Under DOCUMENTS-only, the "bin" NTFS record is rejected and must not advance
+    // skip_until past the 1024-byte record, so the embedded PDF is still carved.
+    let mut docs_found = Vec::new();
+    scan_reader_filtered(
+        &mut std::io::Cursor::new(&record),
+        ScanMedia::from_bits(ScanMedia::DOCUMENTS),
+        &AtomicBool::new(false),
+        |event| {
+            if let Event::Found(file) = event {
+                docs_found.push((file.kind, file.original_name));
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(docs_found, vec![("pdf", None)]);
+
+    // Under ALL, the NTFS record is accepted and advances skip_until past the
+    // record so its interior is not redundantly carved.
+    let mut all_found = Vec::new();
+    scan_reader_filtered(
+        &mut std::io::Cursor::new(&record),
+        ScanMedia::ALL,
+        &AtomicBool::new(false),
+        |event| {
+            if let Event::Found(file) = event {
+                all_found.push((file.kind, file.original_name));
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(all_found, vec![("bin", Some("blob.bin".to_owned()))]);
+}
