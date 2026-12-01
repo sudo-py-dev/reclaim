@@ -1,30 +1,30 @@
 use reclaim::{Event, Found, Validation, recover_reader, scan_reader};
 use std::{io::Cursor, sync::atomic::AtomicBool};
 
-fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+fn boxed(kind: &str, payload: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(payload.len() + 8)
         .unwrap()
         .to_be_bytes()
         .to_vec();
-    bytes.extend_from_slice(kind);
+    bytes.extend_from_slice(kind.as_bytes());
     bytes.extend_from_slice(payload);
     bytes
 }
 
-fn ftyp(brand: &[u8; 4]) -> Vec<u8> {
-    boxed(b"ftyp", &[brand.as_slice(), &[0; 4], b"isom"].concat())
+fn ftyp(brand: &str) -> Vec<u8> {
+    boxed("ftyp", &[brand.as_bytes(), &[0; 4], b"isom"].concat())
 }
 
-fn moov(children: &[&[u8; 4]]) -> Vec<u8> {
+fn moov(children: &[&str]) -> Vec<u8> {
     let payload = children
         .iter()
         .flat_map(|kind| boxed(kind, &[0; 24]))
         .collect::<Vec<_>>();
-    boxed(b"moov", &payload)
+    boxed("moov", &payload)
 }
 
 fn mdat() -> Vec<u8> {
-    boxed(b"mdat", &[0x5a; 64])
+    boxed("mdat", &[0x5a; 64])
 }
 
 fn scan(disk: &[u8]) -> Vec<Found> {
@@ -53,8 +53,8 @@ fn mp4_files(disk: &[u8]) -> Vec<Found> {
 #[test]
 fn fast_start_and_standard_layouts_are_carved_with_exact_bounds() {
     let layouts = [
-        [ftyp(b"isom"), moov(&[b"mvhd", b"trak"]), mdat()],
-        [ftyp(b"mp42"), mdat(), moov(&[b"mvhd", b"trak"])],
+        [ftyp("isom"), moov(&["mvhd", "trak"]), mdat()],
+        [ftyp("mp42"), mdat(), moov(&["mvhd", "trak"])],
     ];
     for layout in layouts {
         let file = layout.concat();
@@ -75,11 +75,11 @@ fn fragmented_layout_and_64_bit_media_box_are_carved() {
     media.extend_from_slice(&(16u64 + 64).to_be_bytes());
     media.extend_from_slice(&[0x5a; 64]);
     let file = [
-        ftyp(b"iso5"),
-        moov(&[b"mvhd", b"trak"]),
-        boxed(b"moof", &[0; 16]),
+        ftyp("iso5"),
+        moov(&["mvhd", "trak"]),
+        boxed("moof", &[0; 16]),
         mdat(),
-        boxed(b"moof", &[0; 16]),
+        boxed("moof", &[0; 16]),
         media,
     ]
     .concat();
@@ -90,8 +90,8 @@ fn fragmented_layout_and_64_bit_media_box_are_carved() {
 
 #[test]
 fn the_chain_ends_at_the_first_unknown_box() {
-    let file = [ftyp(b"isom"), moov(&[b"mvhd", b"trak"]), mdat()].concat();
-    let disk = on_disk(&[file.as_slice(), &boxed(b"junk", &[1; 32])].concat());
+    let file = [ftyp("isom"), moov(&["mvhd", "trak"]), mdat()].concat();
+    let disk = on_disk(&[file.as_slice(), &boxed("junk", &[1; 32])].concat());
     let found = mp4_files(&disk);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].size, file.len() as u64);
@@ -101,23 +101,23 @@ fn the_chain_ends_at_the_first_unknown_box() {
 fn incomplete_or_other_formats_are_not_carved() {
     let rejected = [
         // No movie box.
-        [ftyp(b"isom"), mdat()].concat(),
+        [ftyp("isom"), mdat()].concat(),
         // No media data.
-        [ftyp(b"isom"), moov(&[b"mvhd", b"trak"])].concat(),
+        [ftyp("isom"), moov(&["mvhd", "trak"])].concat(),
         // The movie box lacks a header or a track.
-        [ftyp(b"isom"), moov(&[b"trak"]), mdat()].concat(),
-        [ftyp(b"isom"), moov(&[b"mvhd"]), mdat()].concat(),
+        [ftyp("isom"), moov(&["trak"]), mdat()].concat(),
+        [ftyp("isom"), moov(&["mvhd"]), mdat()].concat(),
         // Two movie boxes.
         [
-            ftyp(b"isom"),
-            moov(&[b"mvhd", b"trak"]),
-            moov(&[b"mvhd", b"trak"]),
+            ftyp("isom"),
+            moov(&["mvhd", "trak"]),
+            moov(&["mvhd", "trak"]),
             mdat(),
         ]
         .concat(),
         // Brands of other formats.
-        [ftyp(b"qt  "), moov(&[b"mvhd", b"trak"]), mdat()].concat(),
-        [ftyp(b"heic"), moov(&[b"mvhd", b"trak"]), mdat()].concat(),
+        [ftyp("qt  "), moov(&["mvhd", "trak"]), mdat()].concat(),
+        [ftyp("heic"), moov(&["mvhd", "trak"]), mdat()].concat(),
     ];
     for file in rejected {
         assert!(mp4_files(&on_disk(&file)).is_empty());
@@ -126,14 +126,14 @@ fn incomplete_or_other_formats_are_not_carved() {
 
 #[test]
 fn a_truncated_file_is_not_carved() {
-    let file = [ftyp(b"isom"), moov(&[b"mvhd", b"trak"]), mdat()].concat();
+    let file = [ftyp("isom"), moov(&["mvhd", "trak"]), mdat()].concat();
     let cut = &file[..file.len() - 1];
     assert!(mp4_files(cut).is_empty());
 }
 
 #[test]
 fn a_carved_file_recovers_and_a_changed_source_is_rejected() {
-    let file = [ftyp(b"isom"), moov(&[b"mvhd", b"trak"]), mdat()].concat();
+    let file = [ftyp("isom"), moov(&["mvhd", "trak"]), mdat()].concat();
     let mut disk = on_disk(&file);
     let found = mp4_files(&disk).remove(0);
     let dir = tempfile::tempdir().unwrap();
@@ -142,7 +142,7 @@ fn a_carved_file_recovers_and_a_changed_source_is_rejected() {
     assert_eq!(std::fs::read(&output).unwrap(), file);
 
     // Dropping the movie box type makes the recovered bytes fail the check.
-    let at = 1000 + ftyp(b"isom").len() + 4;
+    let at = 1000 + ftyp("isom").len() + 4;
     disk[at..at + 4].copy_from_slice(b"free");
     let changed = dir.path().join("changed.mp4");
     assert!(recover_reader(&mut Cursor::new(&disk), &changed, &found).is_err());
