@@ -307,7 +307,7 @@
   "Healthy. The drive reports no problems.": "Исправен. Диск не сообщает о проблемах.",
   "Attention. The drive reports wear or errors. Back up your files soon.": "Внимание. Диск сообщает об износе или ошибках. Скоро сделайте резервную копию файлов.",
   "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.": "Критично. Диск сообщает, что может выйти из строя. Сделайте резервную копию файлов сейчас и не записывайте на него данные.",
-  "Health unknown. This drive does not share health data.": "Состояние неизвестно. Этот диск не передаёт данные о состоянии.",
+  "Health unknown. No health data was available for this drive.": "Состояние неизвестно. Данные о состоянии этого диска были недоступны.",
   "No files were found. Try another source.": "Файлы не найдены. Попробуйте другой источник.",
   "Encrypted and unlocked: choose the volume inside": "Зашифрован и разблокирован: выберите том внутри",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "Используется работающей системой. Запись во время сканирования может перезаписать файлы, которые вы хотите вернуть.",

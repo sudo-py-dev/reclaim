@@ -78,7 +78,7 @@ ui_strings! {
     set_verdict_good => "Healthy. The drive reports no problems.",
     set_verdict_warning => "Attention. The drive reports wear or errors. Back up your files soon.",
     set_verdict_critical => "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.",
-    set_verdict_unknown => "Health unknown. This drive does not share health data.",
+    set_verdict_unknown => "Health unknown. No health data was available for this drive.",
     set_scan_stopped_before_finding => "The scan stopped before finding any files. See the details below.",
     set_minimize => "Minimize",
     set_maximize => "Maximize",

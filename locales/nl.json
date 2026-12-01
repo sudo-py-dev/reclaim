@@ -307,7 +307,7 @@
   "Healthy. The drive reports no problems.": "Gezond. De schijf meldt geen problemen.",
   "Attention. The drive reports wear or errors. Back up your files soon.": "Let op. De schijf meldt slijtage of fouten. Maak binnenkort een back-up van uw bestanden.",
   "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.": "Kritiek. De schijf meldt dat hij kan uitvallen. Maak nu een back-up van uw bestanden en schrijf er niets naar toe.",
-  "Health unknown. This drive does not share health data.": "Status onbekend. Deze schijf deelt geen gezondheidsgegevens.",
+  "Health unknown. No health data was available for this drive.": "Status onbekend. Er waren geen gezondheidsgegevens beschikbaar voor deze schijf.",
   "No files were found. Try another source.": "Geen bestanden gevonden. Probeer een andere bron.",
   "Encrypted and unlocked: choose the volume inside": "Versleuteld en ontgrendeld: kies het volume binnenin",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "In gebruik door het actieve systeem. Schrijfbewerkingen tijdens de scan kunnen de bestanden overschrijven die je wilt herstellen.",

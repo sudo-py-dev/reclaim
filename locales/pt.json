@@ -307,7 +307,7 @@
   "Healthy. The drive reports no problems.": "Saudável. A unidade não relata problemas.",
   "Attention. The drive reports wear or errors. Back up your files soon.": "Atenção. A unidade relata desgaste ou erros. Faça backup dos seus arquivos em breve.",
   "Critical. The drive reports it may fail. Back up your files now and avoid writing to it.": "Crítico. A unidade relata que pode falhar. Faça backup dos seus arquivos agora e evite gravar nela.",
-  "Health unknown. This drive does not share health data.": "Estado desconhecido. Esta unidade não compartilha dados de saúde.",
+  "Health unknown. No health data was available for this drive.": "Estado desconhecido. Não havia dados de saúde disponíveis para esta unidade.",
   "No files were found. Try another source.": "Nenhum arquivo foi encontrado. Tente outra fonte.",
   "Encrypted and unlocked: choose the volume inside": "Criptografado e desbloqueado: escolha o volume interno",
   "In use by the running system. Writes during a scan can overwrite the files you want back.": "Em uso pelo sistema em execução. Gravações durante a varredura podem sobrescrever os arquivos que você quer recuperar.",

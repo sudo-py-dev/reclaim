@@ -544,8 +544,11 @@ pub(crate) fn health(path: &Path) -> Option<(super::Health, String, String)> {
             "SmartGetAttributes",
             &(options,),
         ) {
+            let (mut spare, mut spare_limit) = (None, None);
             for (key, v) in attrs {
                 match key.as_str() {
+                    "avail_spare" => spare = u8::try_from(&v).ok(),
+                    "spare_thresh" => spare_limit = u8::try_from(&v).ok(),
                     "percent_used" => {
                         if let Ok(n) = u8::try_from(&v) {
                             if n >= 90 {
@@ -578,6 +581,12 @@ pub(crate) fn health(path: &Path) -> Option<(super::Health, String, String)> {
                     _ => {}
                 }
                 write!(raw, "\n{key} · {v:?}").ok();
+            }
+            if spare
+                .zip(spare_limit)
+                .is_some_and(|(left, limit)| left <= limit)
+            {
+                verdict.raise(super::Health::Warning);
             }
         }
         return Some((verdict, summary, raw));
