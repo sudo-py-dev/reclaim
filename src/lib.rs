@@ -350,6 +350,11 @@ static TAR_FORMAT: Format = Format {
     tail: b"",
     ext: "tar",
 };
+static MP4_FORMAT: Format = Format {
+    head: b"ftyp",
+    tail: b"",
+    ext: "mp4",
+};
 fn detect_format(bytes: &[u8]) -> Option<&'static Format> {
     let mut bucket = SIGNATURE_BUCKETS[*bytes.first()? as usize];
     while bucket != 0 {
@@ -360,7 +365,11 @@ fn detect_format(bytes: &[u8]) -> Option<&'static Format> {
             return Some(format);
         }
     }
-    if bytes.get(257..262) == Some(b"ustar".as_slice()) {
+    if bytes.get(4..8) == Some(b"ftyp".as_slice())
+        && bytes.get(8..12).is_some_and(large::is_mp4_brand)
+    {
+        Some(&MP4_FORMAT)
+    } else if bytes.get(257..262) == Some(b"ustar".as_slice()) {
         Some(&TAR_FORMAT)
     } else {
         None
