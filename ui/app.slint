@@ -1145,7 +1145,6 @@ export component AppWindow inherits Window {
                         }
                         if !root.media-types[0] && !root.media-types[1] && !root.media-types[2] && !root.media-types[3] && !root.media-types[4] && !root.media-types[5] && !root.media-types[6] : Label { text: Strings.choose-at-least-one-file-type; color: Palette.secondary; font-size: 12px; wrap: word-wrap; }
                     }
-                    if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length && root.drives[root.selected-drive].warning != "" : WarningNote { wrap: true; text: root.drives[root.selected-drive].warning; }
                     if root.busy || root.error != "" : Divider {}
                     if root.busy || root.error != "" : ScanStatus { status: root.status; detail: root.scan-detail; error: root.error; needs-administrator: root.needs-administrator; restart-as-administrator => { root.restart-as-administrator(); } busy: root.busy; progress: root.progress; stop => { root.stop(); } }
                 } }
