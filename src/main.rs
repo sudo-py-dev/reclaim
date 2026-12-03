@@ -56,7 +56,12 @@ enum Message {
     Scan(Event),
     SourceAccessDenied,
     Opened(Arc<std::fs::File>),
-    Done(Result<(), String>),
+    /// `stopped` is read by the worker when the scan returns, so a Stop pressed
+    /// after the scan already finished does not turn it into a partial result.
+    Done {
+        result: Result<(), String>,
+        stopped: bool,
+    },
 }
 enum CheckResult {
     Source(Box<drive_check::Report>),
@@ -353,12 +358,13 @@ impl Reclaim {
                     forward_event(event);
                 })
             })();
+            let stopped = cancel.load(Ordering::Relaxed);
             if let Some(trace) = trace {
-                trace.finish(cancel.load(Ordering::Relaxed), &result);
+                trace.finish(stopped, &result);
             }
             let result = result.map_err(|e| e.to_string());
             // Nobody is waiting for the result once the window has closed.
-            tx.send(Message::Done(result)).ok();
+            tx.send(Message::Done { result, stopped }).ok();
         };
         std::thread::Builder::new().spawn(work).ok();
     }
@@ -870,12 +876,12 @@ impl Reclaim {
                             self.scanned = self.scanned.max(offset);
                         }
                     }
-                    Message::Done(result) => {
+                    Message::Done { result, stopped } => {
                         self.scan_activity = None;
                         self.busy = false;
-                        self.scan_stopped = self.cancel.load(Ordering::Relaxed);
+                        self.scan_stopped = stopped;
                         self.status = match result {
-                            Ok(()) if self.cancel.load(Ordering::Relaxed) => {
+                            Ok(()) if stopped => {
                                 "Scan stopped. You can recover partial results.".into()
                             }
                             Ok(())
