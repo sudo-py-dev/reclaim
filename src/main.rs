@@ -686,9 +686,15 @@ impl Reclaim {
             return;
         };
         match receiver.try_recv() {
-            Ok(CheckResult::Source(report)) => {
-                ui.set_check_overview(report.overview.as_str().into());
+            Ok(CheckResult::Source(mut report)) => {
+                ui.set_check_overview(i18n::ltr(&report.overview).into());
+                ui.set_check_source_details(ModelRc::new(VecModel::from(std::mem::take(
+                    &mut report.source_details,
+                ))));
                 ui.set_check_health(report.health.as_str().into());
+                ui.set_check_health_details(ModelRc::new(VecModel::from(std::mem::take(
+                    &mut report.health_details,
+                ))));
                 ui.set_check_verdict(report.verdict.level());
                 ui.set_check_raw(report.raw.as_str().into());
                 ui.set_check_layout(report.layout.as_str().into());
@@ -707,7 +713,7 @@ impl Reclaim {
                         .collect::<Vec<_>>(),
                 )));
                 ui.set_can_view_sectors(report.size > 0);
-                ui.set_sector_source(report.viewer_path.display().to_string().into());
+                ui.set_sector_source(i18n::ltr(&report.viewer_path.display().to_string()).into());
                 self.check_report = Some(*report);
             }
             Ok(CheckResult::Sector(Ok(page))) => {
@@ -726,7 +732,8 @@ impl Reclaim {
                     page.viewer
                         .image
                         .as_ref()
-                        .map_or_default(|i| i.path.display().to_string())
+                        // Empty means no comparison, so only a real path is wrapped.
+                        .map_or_default(|i| i18n::ltr(&i.path.display().to_string()))
                         .into(),
                 );
                 ui.set_sector_prev(offset > 0);
@@ -749,6 +756,7 @@ impl Reclaim {
             Err(mpsc::TryRecvError::Disconnected) => {
                 ui.set_check_layout(i18n::t("Drive check interrupted").into());
                 ui.set_check_health("".into());
+                ui.set_check_health_details(ModelRc::default());
                 ui.set_check_verdict(0);
                 ui.set_check_raw("".into());
                 ui.set_check_partitions(ModelRc::default());
@@ -2031,11 +2039,14 @@ fn register_drive_checks(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
             }
             let drive = state.drives.iter().find(|d| d.path == path).cloned();
             ui.set_check_running(true);
-            ui.set_check_overview(path.display().to_string().into());
+            ui.set_check_overview(i18n::ltr(&path.display().to_string()).into());
+            ui.set_check_source_details(ModelRc::default());
+            ui.set_check_findings(ModelRc::default());
+            ui.set_check_partitions(ModelRc::default());
             ui.set_partition_detail("".into());
             ui.set_show_raw(false);
             ui.set_check_index(0);
-            ui.set_page(3);
+            ui.set_check_panel_open(true);
             let (sender, receiver) = mpsc::channel();
             state.check_receiver = Some(receiver);
             state.check_report = None;

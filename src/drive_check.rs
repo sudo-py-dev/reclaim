@@ -6,7 +6,9 @@ use std::{fmt::Write as _, fs::File, io, path::Path};
 #[derive(Default)]
 pub(crate) struct Report {
     pub overview: String,
+    pub source_details: Vec<crate::DetailLine>,
     pub health: String,
+    pub health_details: Vec<crate::DetailLine>,
     pub verdict: drives::Health,
     pub raw: String,
     pub layout: String,
@@ -77,11 +79,7 @@ impl Report {
             (alignment >= 512).then_some(alignment),
         )?;
         self.sector = table.sector;
-        self.layout = format!(
-            "{}\n{}",
-            path.display(),
-            field("Logical sector size", format!("{} B", table.sector))
-        );
+        self.layout = field("Logical sector size", format!("{} B", table.sector));
         self.findings = table.notes;
         for p in table.partitions {
             let label = format!(
@@ -129,58 +127,53 @@ pub(crate) fn check(path: &Path, selected: Option<&Drive>) -> Report {
     let selected = inventory.iter().find(|d| d.path == path).or(selected);
     let size = selected.map_or_else(|| path.metadata().map_or(0, |m| m.len()), |d| d.size);
     let physical = selected.and_then(|d| backing(d, &inventory));
-    report.overview = format!(
-        "{}\n{}",
-        path.display(),
-        field(
-            "Capacity",
-            format!("{} ({size} B)", crate::format_bytes(size))
-        )
+    report.overview = path.display().to_string();
+    let mut source_field = |label, value: String| {
+        report.source_details.push(crate::detail(
+            crate::DETAIL_FIELD,
+            label,
+            i18n::isolate(&value),
+        ));
+    };
+    if let Some(d) = selected {
+        source_field(
+            "",
+            format!("{} · {}", d.display_name(), i18n::t(&d.location)),
+        );
+    }
+    source_field(
+        "Capacity",
+        format!("{} ({size} B)", crate::format_bytes(size)),
     );
     if let Some(d) = selected {
-        write!(
-            report.overview,
-            "\n{} · {}\n{}",
-            d.display_name(),
-            i18n::t(&d.location),
-            field(
-                "Encryption",
-                i18n::t(if d.unlocked || d.kind == "Unlocked volume" {
-                    "Unlocked"
-                } else if d.encrypted {
-                    "Encrypted"
-                } else {
-                    "Unknown or unreported"
-                })
-            )
-        )
-        .ok();
+        source_field(
+            "Encryption",
+            i18n::t(if d.unlocked || d.kind == "Unlocked volume" {
+                "Unlocked"
+            } else if d.encrypted {
+                "Encrypted"
+            } else {
+                "Unknown or unreported"
+            }),
+        );
         if let Some(disk) = physical {
-            write!(
-                report.overview,
-                "\n{}",
-                field(
-                    "Backing disk",
-                    format!("{} ({})", disk.path.display(), disk.display_name())
-                )
-            )
-            .ok();
-            for volume in inventory.iter().filter(|v| {
-                v.path != disk.path && backing(v, &inventory).is_some_and(|b| b.path == disk.path)
-            }) {
-                write!(
-                    report.overview,
-                    "\n  {} · {} · {}",
-                    volume.path.display(),
-                    volume.display_name(),
-                    i18n::t(&volume.location)
-                )
-                .ok();
-            }
+            source_field(
+                "Backing disk",
+                format!("{} ({})", disk.path.display(), disk.display_name()),
+            );
         }
         if let Some((verdict, health, raw)) = drives::health(&physical.unwrap_or(d).path) {
             report.verdict = verdict;
-            report.health = health.lines().map(i18n::t).collect::<Vec<_>>().join("\n");
+            let mut lines = health.lines();
+            report.health = lines.next().map_or_else(String::new, i18n::t);
+            for line in lines {
+                let (label, value) = line.split_once(" · ").unwrap_or(("", line));
+                report.health_details.push(crate::DetailLine {
+                    kind: crate::DETAIL_FIELD,
+                    label: label.into(),
+                    value: value.into(),
+                });
+            }
             report.raw = raw;
         } else {
             report.health = i18n::t(
@@ -206,15 +199,28 @@ pub(crate) fn check(path: &Path, selected: Option<&Drive>) -> Report {
         partition::filesystem(&mut reader, 0, size)
     })();
     match probe {
-        Ok(fs) => write!(
-            report.overview,
-            "\n{}\n{}",
-            field("Read access", i18n::t("Source header readable")),
-            field("Filesystem signature", i18n::t(fs))
-        )
-        .ok(),
-        Err(e) => write!(report.overview, "\n{}", field("Read check incomplete", e)).ok(),
-    };
+        Ok(fs) => {
+            source_field("Read access", i18n::t("Source header readable"));
+            source_field("Filesystem signature", i18n::t(fs));
+        }
+        Err(e) => source_field("Read check incomplete", e.to_string()),
+    }
+    if let Some(disk) = physical {
+        for volume in inventory.iter().filter(|v| {
+            v.path != disk.path && backing(v, &inventory).is_some_and(|b| b.path == disk.path)
+        }) {
+            report.source_details.push(crate::DetailLine {
+                kind: crate::DETAIL_FIELD,
+                label: volume.display_name().into(),
+                value: i18n::isolate(&format!(
+                    "{} · {}",
+                    volume.path.display(),
+                    i18n::t(&volume.location)
+                ))
+                .into(),
+            });
+        }
+    }
     // A readable volume remains inspectable when its physical disk cannot be opened.
     if selected.is_some()
         && physical.is_none_or(|d| d.path != path)
