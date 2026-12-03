@@ -69,6 +69,7 @@ export global Strings {
     in-out property <string> maximize: "Maximize";
     in-out property <string> restore: "Restore";
     in-out property <string> close: "Close";
+    in-out property <string> back: "Back";
     in-out property <string> save-to-a-different-physical-drive: "Save to a different physical drive";
     in-out property <string> separator: " · ";
     in-out property <string> searching-candidates-will-appear-here: "Searching… candidates will appear here.";
@@ -1132,19 +1133,23 @@ export component AppWindow inherits Window {
         Rectangle { width: 1px; background: Palette.line; }
         // ── Page ────────────────────────────────────────────────
         VerticalLayout { horizontal-stretch: 1; padding: 24px; padding-top: root.custom-frame ? 40px : 20px; spacing: 16px;
-            if !(root.page == 0 && root.check-panel-visible) : VerticalLayout { spacing: 4px; vertical-stretch: 0;
-                Label { text: root.page == 0 ? Strings.sources : root.page == 1 ? Strings.recovered-files : root.page == 4 ? Strings.sector-viewer : Strings.settings-help; color: Palette.ink; font-size: 24px; font-weight: 700; }
-                if root.page < 3 : Body { text: root.page == 0 ? Strings.choose-a-drive-or-disk : root.page == 1 ? Strings.inspect-candidates-choose-your-files : Strings.appearance-updates-and-a-little; }
+            if root.page < 3 && !(root.page == 0 && root.check-panel-visible) : VerticalLayout { spacing: 4px; vertical-stretch: 0;
+                Label { text: root.page == 0 ? Strings.sources : root.page == 1 ? Strings.recovered-files : Strings.settings-help; color: Palette.ink; font-size: 24px; font-weight: 700; }
+                Body { text: root.page == 0 ? Strings.choose-a-drive-or-disk : root.page == 1 ? Strings.inspect-candidates-choose-your-files : Strings.appearance-updates-and-a-little; }
             }
-            // An open quick check takes over the Sources page; its actions sit
-            // beside the title rather than in a strip of their own.
-            if root.page == 0 && root.check-panel-visible : Row { vertical-stretch: 0; spacing: 8px;
-                VerticalLayout { spacing: 4px; horizontal-stretch: 1; min-width: 0px;
-                    Label { text: Strings.quick-check; color: Palette.ink; font-size: 24px; font-weight: 700; }
-                    Label { text: root.check-overview; color: Palette.muted; font-size: 13px; overflow: elide; }
+            // The quick check and the sector viewer open on top of Sources. Each has
+            // one way back, at the start of its title row: check -> Sources,
+            // viewer -> check. Row mirrors in RTL, and the arrow points back there.
+            if (root.page == 0 && root.check-panel-visible) || root.page == 4 : Row { vertical-stretch: 0; spacing: 12px;
+                Action { text: Strings.back; quiet: true; fit: true;
+                    icon: Locale.rtl ? @image-url("icons/arrow-right.svg") : @image-url("icons/arrow-left.svg");
+                    clicked => { if root.page == 4 { root.page = 0; } else { root.check-panel-open = false; } }
                 }
-                Action { text: Strings.sector-viewer; fit: true; enabled: root.can-view-sectors && !root.check-running; clicked => { root.view-sectors(0, 0); } }
-                Action { text: Strings.close; fit: true; clicked => { root.check-panel-open = false; } }
+                VerticalLayout { spacing: 2px; horizontal-stretch: 1; min-width: 0px;
+                    Label { text: root.page == 4 ? Strings.sector-viewer : Strings.quick-check; color: Palette.ink; font-size: 24px; font-weight: 700; overflow: elide; }
+                    Label { text: root.page == 4 ? root.sector-source : root.check-overview; color: Palette.muted; font-size: 13px; overflow: elide; }
+                }
+                if root.page == 0 : Action { text: Strings.sector-viewer; fit: true; enabled: root.can-view-sectors && !root.check-running; clicked => { root.view-sectors(0, 0); } }
             }
             // Sources: pick a drive, then start the scan.
             if root.page == 0 : VerticalLayout { vertical-stretch: 1; spacing: 12px;
@@ -1283,7 +1288,7 @@ export component AppWindow inherits Window {
                                 text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
                             }
                             Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 10px;
-                                CheckHeading { text: Strings.selected-source; }
+                                SectionLabel { text: Strings.selected-source; }
                                 if root.check-source-loading : Body { text: Strings.checking-drive; }
                                 for field[i] in root.check-source-details : VerticalLayout { spacing: 8px;
                                     Divider {}
@@ -1350,7 +1355,6 @@ export component AppWindow inherits Window {
                 }
             }
             if root.page == 4 : VerticalLayout { spacing: 10px;
-                Body { text: Strings.selected-source + "  " + root.sector-source; color: Palette.ink; }
                 if root.sector-compare != "" : Body { text: Strings.compare-image + "  " + root.sector-compare; }
                 Row { spacing: 8px; height: Metrics.control;
                     Label { text: Strings.viewer-address; color: Palette.ink; vertical-alignment: center; }
@@ -1379,7 +1383,6 @@ export component AppWindow inherits Window {
                 Row { spacing: 8px; alignment: start;
                     Action { text: Strings.previous; enabled: root.sector-prev && !root.check-running; clicked => {root.sector-navigate(-1);} }
                     Action { text: Strings.next; enabled: root.sector-next && !root.check-running; clicked => {root.sector-navigate(1);} }
-                    Action { text: Strings.sources; clicked => { root.page = 0; } }
                 }
             }
             // Recovered files: filter, inspect, select, recover.

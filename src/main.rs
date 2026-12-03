@@ -707,7 +707,7 @@ impl Reclaim {
                         .collect::<Vec<_>>(),
                 )));
                 ui.set_can_view_sectors(report.size > 0);
-                ui.set_sector_source(report.viewer_path.display().to_string().into());
+                ui.set_sector_source(i18n::ltr(&report.viewer_path.display().to_string()).into());
                 self.check_report = Some(*report);
             }
             Ok(CheckResult::Sector(Ok(page))) => {
@@ -726,7 +726,8 @@ impl Reclaim {
                     page.viewer
                         .image
                         .as_ref()
-                        .map_or_default(|i| i.path.display().to_string())
+                        // Empty means no comparison, so only a real path is wrapped.
+                        .map_or_default(|i| i18n::ltr(&i.path.display().to_string()))
                         .into(),
                 );
                 ui.set_sector_prev(offset > 0);

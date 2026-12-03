@@ -2495,6 +2495,14 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
                         .is_none()
                 );
                 layout_checks::assert_controls_clear(&ui, (900., 640.), "image report overview");
+                // Back leads the title row: at the right edge when reading right to left.
+                let back = ElementHandle::find_by_accessible_label(&ui, &i18n::t("Back"))
+                    .next()
+                    .unwrap();
+                assert!(
+                    back.absolute_position().x > 450.,
+                    "Back must lead in {code}"
+                );
                 save_preview(&format!(
                     "drive-check-{code}-{}.png",
                     if dark { "dark" } else { "light" }
@@ -2504,6 +2512,12 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
     }
     ui_text::apply(&ui);
     ui.global::<Palette<'_>>().set_theme(1);
+    let back = || {
+        ElementHandle::find_by_accessible_label(&ui, "Back")
+            .next()
+            .unwrap()
+    };
+    assert!(back().absolute_position().x < 450., "Back must lead in en");
     scroll_to_partitions();
     assert!(ui.get_check_findings().iter().any(|s| s.contains("MBR")));
     assert!(ui.get_check_health().contains("Disk images"));
@@ -2524,7 +2538,11 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
     wait_for_check();
     assert_eq!(ui.get_page(), 4);
     assert_eq!(ui.get_sector_address(), "0x0");
-    ui.set_page(0);
+    // The viewer's Back returns to the open check, not to the drive list.
+    back().invoke_accessible_default_action();
+    assert_eq!(ui.get_page(), 0);
+    assert!(ui.get_check_panel_open());
+    ui.window().take_snapshot().unwrap();
     scroll_to_partitions();
     ElementHandle::find_by_accessible_label(&ui, "View partition bytes")
         .next()
@@ -2556,8 +2574,33 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
         .unwrap();
     }
     layout_checks::assert_controls_clear(&ui, (900., 640.), "sector comparison");
+    i18n::with_language(i18n::Language::Hebrew, || {
+        ui_text::apply(&ui);
+        layout_checks::assert_controls_clear(&ui, (900., 640.), "sector comparison he");
+        let back = ElementHandle::find_by_accessible_label(&ui, &i18n::t("Back"))
+            .next()
+            .unwrap();
+        assert!(
+            back.absolute_position().x > 450.,
+            "viewer Back must lead in he"
+        );
+        save_preview("sector-viewer-he.png");
+    });
+    ui_text::apply(&ui);
     ui.invoke_sector_comparison(false);
     wait_for_check();
     assert!(ui.get_sector_compare().is_empty());
+    // Back twice: viewer -> check -> the drive list with its scan controls.
+    back().invoke_accessible_default_action();
+    ui.window().take_snapshot().unwrap();
+    back().invoke_accessible_default_action();
+    assert_eq!(ui.get_page(), 0);
+    assert!(!ui.get_check_panel_open());
+    ui.window().take_snapshot().unwrap();
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, "Start scanning")
+            .next()
+            .is_some()
+    );
     ui.hide().unwrap();
 }
