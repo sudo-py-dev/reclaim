@@ -127,7 +127,11 @@ fn stopping_scan_preserves_selected_partial_results() {
         extents: None,
     })))
     .unwrap();
-    tx.send(Message::Done(Ok(()))).unwrap();
+    tx.send(Message::Done {
+        result: Ok(()),
+        stopped: true,
+    })
+    .unwrap();
     app.poll();
     assert!(!app.busy);
     assert!(app.scan_stopped);
@@ -214,7 +218,11 @@ fn scan_feedback_tracks_checks_and_preserves_the_stop_request() {
     .unwrap();
     app.poll();
     assert_eq!(app.status, stopping);
-    tx.send(Message::Done(Ok(()))).unwrap();
+    tx.send(Message::Done {
+        result: Ok(()),
+        stopped: true,
+    })
+    .unwrap();
     app.poll();
     assert!(!app.busy);
     assert!(app.scan_activity.is_none());
@@ -353,12 +361,41 @@ fn skipped_ranges_are_merged_and_completion_reports_incomplete_coverage() {
         }))
         .unwrap();
     }
-    tx.send(Message::Done(Ok(()))).unwrap();
+    tx.send(Message::Done {
+        result: Ok(()),
+        stopped: false,
+    })
+    .unwrap();
     app.poll();
     assert_eq!(app.unreadable, vec![(4096, 8192), (20480, 4096)]);
     assert!(!app.busy);
     assert!(app.scan_error.is_none());
     assert!(app.status.contains("unreadable areas"));
+}
+
+#[test]
+fn stop_pressed_after_the_scan_finished_keeps_the_completed_result() {
+    let mut app = Reclaim::default();
+    app.busy = true;
+    let (tx, rx) = mpsc::channel();
+    app.receiver = Some(rx);
+    // The worker scanned to the end and queued its result...
+    tx.send(Message::Scan(Event::Unreadable {
+        offset: 4096,
+        bytes: 512,
+    }))
+    .unwrap();
+    tx.send(Message::Done {
+        result: Ok(()),
+        stopped: false,
+    })
+    .unwrap();
+    // ...then Stop is pressed before the next poll picks it up.
+    app.stop_operation();
+    app.poll();
+    assert!(!app.busy);
+    assert!(!app.scan_stopped);
+    assert!(app.status.contains("unreadable areas"), "{}", app.status);
 }
 
 #[test]
@@ -371,8 +408,11 @@ fn source_access_failure_offers_elevation_only_when_requested_by_the_worker() {
         if denied {
             tx.send(Message::SourceAccessDenied).unwrap();
         }
-        tx.send(Message::Done(Err("source could not be opened".into())))
-            .unwrap();
+        tx.send(Message::Done {
+            result: Err("source could not be opened".into()),
+            stopped: false,
+        })
+        .unwrap();
         drop(tx);
         app.poll();
         assert!(!app.busy);
