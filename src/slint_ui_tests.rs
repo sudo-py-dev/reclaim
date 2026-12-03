@@ -2442,6 +2442,21 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
         }
     };
     wait_for_check();
+    let save_preview = |name: &str| {
+        let snapshot = ui.window().take_snapshot().unwrap();
+        if let Ok(directory) = std::env::var("RECLAIM_PREVIEW_DIR") {
+            std::fs::create_dir_all(&directory).unwrap();
+            image::save_buffer(
+                std::path::Path::new(&directory).join(name),
+                snapshot.as_bytes(),
+                snapshot.width(),
+                snapshot.height(),
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    };
+    save_preview("drive-check.png");
     let scroll_to_partitions = || {
         let scroll = ElementHandle::find_by_element_id(&ui, "AppWindow::check-scroll")
             .next()
@@ -2461,6 +2476,34 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
             .any(|field| field.label == "Capacity" && field.value.contains("4096"))
     );
     layout_checks::assert_controls_clear(&ui, (900., 640.), "image report overview");
+    // The open check replaces the Sources content, so its header actions are
+    // the only buttons above the report, in either direction and theme.
+    for (code, language) in [
+        ("he", i18n::Language::Hebrew),
+        ("ar", i18n::Language::Arabic),
+    ] {
+        i18n::with_language(language, || {
+            ui_text::apply(&ui);
+            for dark in [true, false] {
+                ui.global::<Palette<'_>>()
+                    .set_theme(if dark { 2 } else { 1 });
+                std::thread::sleep(Duration::from_millis(180));
+                slint::platform::update_timers_and_animations();
+                assert!(
+                    ElementHandle::find_by_accessible_label(&ui, &i18n::t("Start scanning"))
+                        .next()
+                        .is_none()
+                );
+                layout_checks::assert_controls_clear(&ui, (900., 640.), "image report overview");
+                save_preview(&format!(
+                    "drive-check-{code}-{}.png",
+                    if dark { "dark" } else { "light" }
+                ));
+            }
+        });
+    }
+    ui_text::apply(&ui);
+    ui.global::<Palette<'_>>().set_theme(1);
     scroll_to_partitions();
     assert!(ui.get_check_findings().iter().any(|s| s.contains("MBR")));
     assert!(ui.get_check_health().contains("Disk images"));
