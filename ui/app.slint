@@ -1075,6 +1075,9 @@ export component AppWindow inherits Window {
     in property <bool> check-running;
     in property <bool> partition-loading;
     in property <string> check-overview;
+    in-out property <bool> check-panel-open;
+    private property <bool> check-panel-visible: root.check-panel-open && root.has-source && root.check-overview == root.source;
+    private property <bool> check-source-loading: root.check-running && !root.partition-loading && !root.sector-loading;
     in property <[DetailLine]> check-source-details;
     in property <string> check-health;
     in property <[DetailLine]> check-health-details;
@@ -1106,18 +1109,9 @@ export component AppWindow inherits Window {
                 }
                 Rectangle { height: 20px; }
                 NavItem { text: Strings.sources; icon: @image-url("icons/drive.svg"); current: root.page == 0; clicked => { root.page = 0; } }
-                if root.check-overview != "" : NavItem { text: Strings.quick-check; icon: @image-url("icons/shield.svg"); current: root.page == 3 || root.page == 4; clicked => { root.page = 3; } }
                 NavItem { text: Strings.recovered-files; icon: @image-url("icons/files.svg"); current: root.page == 1; clicked => { root.page = 1; } }
                 NavItem { text: Strings.settings-help; icon: @image-url("icons/settings.svg"); current: root.page == 2; clicked => { root.page = 2; } }
                 Rectangle { vertical-stretch: 1; min-height: 24px; }
-                // Drive tools sit apart from the restore flow, which keeps the Sources page to
-                // choosing a source, the file types and Start scanning.
-                Rectangle { border-radius: 10px; background: Palette.bg; vertical-stretch: 0;
-                    VerticalLayout { padding: 8px;
-                        Action { text: Strings.quick-check; icon: @image-url("icons/shield.svg"); enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
-                    }
-                }
-                Rectangle { height: 8px; }
                 Rectangle { border-radius: 10px; background: Palette.bg; vertical-stretch: 0;
                     VerticalLayout { padding: 12px; spacing: 6px;
                         Row { spacing: 8px;
@@ -1139,7 +1133,7 @@ export component AppWindow inherits Window {
         // ── Page ────────────────────────────────────────────────
         VerticalLayout { horizontal-stretch: 1; padding: 24px; padding-top: root.custom-frame ? 40px : 20px; spacing: 16px;
             VerticalLayout { spacing: 4px; vertical-stretch: 0;
-                Label { text: root.page == 0 ? Strings.sources : root.page == 1 ? Strings.recovered-files : root.page == 3 ? Strings.quick-check : root.page == 4 ? Strings.sector-viewer : Strings.settings-help; color: Palette.ink; font-size: 24px; font-weight: 700; }
+                Label { text: root.page == 0 ? Strings.sources : root.page == 1 ? Strings.recovered-files : root.page == 4 ? Strings.sector-viewer : Strings.settings-help; color: Palette.ink; font-size: 24px; font-weight: 700; }
                 if root.page < 3 : Body { text: root.page == 0 ? Strings.choose-a-drive-or-disk : root.page == 1 ? Strings.inspect-candidates-choose-your-files : Strings.appearance-updates-and-a-little; }
             }
             // Sources: pick a drive, then start the scan.
@@ -1166,7 +1160,9 @@ export component AppWindow inherits Window {
                 // Sized to its rows so the action bar sits right under a short list;
                 // a long list fills the space and scrolls. Rows are 48px + 4px gaps,
                 // and a row with a warning is one 24px note taller.
-                Card { vertical-stretch: 1000; max-height: root.drives.length == 0 ? 220px : root.drives.length * 52px + root.drive-warnings * 24px + 12px;
+                Card { vertical-stretch: 1000;
+                    private property <length> content-height: root.drives.length == 0 ? 220px : root.drives.length * 52px + root.drive-warnings * 24px + 12px;
+                    max-height: root.check-panel-visible ? min(124px, self.content-height) : self.content-height;
                     if root.drives.length == 0 : EmptyState { text: Strings.no-drives-found-open-a; icon: @image-url("icons/drive.svg"); }
                     if root.drives.length > 0 : ScrollView { VerticalLayout { padding: 8px; spacing: 4px; alignment: start;
                         for drive[i] in root.drives : Rectangle {
@@ -1240,7 +1236,7 @@ export component AppWindow inherits Window {
                 // One action bar: what will be scanned, the button that scans it, and,
                 // only while something runs or failed, the scan status.
                 Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 14px;
-                    Row { spacing: 16px;
+                    Row { spacing: 12px;
                         VerticalLayout { horizontal-stretch: 1; min-width: 0px; spacing: 4px; alignment: center;
                             SectionLabel { text: Strings.selected-source; }
                             if root.has-source && root.selected-drive >= 0 && root.selected-drive < root.drives.length : Label {
@@ -1251,6 +1247,7 @@ export component AppWindow inherits Window {
                             // Why Start scanning is unavailable, next to it.
                             if !root.has-source : scan-hint := Label { text: Strings.choose-a-source-above; color: Palette.secondary; font-size: 13px; wrap: word-wrap; }
                         }
+                        Action { height: 40px; text: Strings.quick-check; icon: @image-url("icons/shield.svg"); fit: true; enabled: root.can-check && !root.check-running; clicked => { root.check-drive(); } }
                         Action { height: 40px; text: Strings.start-scanning; icon: @image-url("icons/search.svg"); primary: true; enabled: root.can-scan; clicked => { root.scan(); } }
                     }
                     Divider {}
@@ -1269,83 +1266,84 @@ export component AppWindow inherits Window {
                     if root.busy || root.error != "" : Divider {}
                     if root.busy || root.error != "" : ScanStatus { status: root.status; detail: root.scan-detail; error: root.error; needs-administrator: root.needs-administrator; restart-as-administrator => { root.restart-as-administrator(); } busy: root.busy; progress: root.progress; stop => { root.stop(); } }
                 } }
-                Rectangle { vertical-stretch: 1; }
-            }
-            if root.page == 3 : VerticalLayout { spacing: 12px; vertical-stretch: 1;
-                check-scroll := ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off;
-                    VerticalLayout { padding-right: 20px; spacing: 12px; alignment: start;
-                        if !root.check-running || root.partition-loading : VerdictBanner { level: root.check-verdict;
-                            text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
-                        }
-                        Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 10px;
-                            SectionLabel { text: Strings.selected-source; }
-                            CheckHeading { text: root.check-overview; wrap: char-wrap; }
-                            if root.check-running && !root.partition-loading : Body { text: Strings.checking-drive; }
-                            for field[i] in root.check-source-details : VerticalLayout { spacing: 8px;
-                                Divider {}
-                                CheckField { caption: field.label; value: field.value; }
+                if !root.check-panel-visible : Rectangle { vertical-stretch: 1; }
+                if root.check-panel-visible : VerticalLayout { spacing: 8px; vertical-stretch: 1; min-height: 120px;
+                    Row { spacing: 8px;
+                        CheckHeading { text: Strings.quick-check; horizontal-stretch: 1; }
+                        Action { text: Strings.sector-viewer; fit: true; enabled: root.can-view-sectors && !root.check-running; clicked => { root.view-sectors(0, 0); } }
+                        Action { text: Strings.close; quiet: true; fit: true; clicked => { root.check-panel-open = false; } }
+                    }
+                    check-scroll := ScrollView { vertical-stretch: 1; horizontal-scrollbar-policy: always-off;
+                        VerticalLayout { padding-right: 20px; spacing: 12px; alignment: start;
+                            if !root.check-source-loading : VerdictBanner { level: root.check-verdict;
+                                text: root.check-verdict == 1 ? Strings.verdict-good : root.check-verdict == 2 ? Strings.verdict-warning : root.check-verdict == 3 ? Strings.verdict-critical : Strings.verdict-unknown;
                             }
-                        } }
-                        if (!root.check-running || root.partition-loading) && root.check-health != "" : Card {
-                            vertical-stretch: 0;
-                            VerticalLayout { padding: 16px; spacing: 10px;
-                                CheckHeading { text: Strings.drive-health; }
-                                Body { text: root.check-health; color: Palette.secondary; min-width: 0px; }
-                                for field in root.check-health-details : VerticalLayout { spacing: 8px;
+                            Card { vertical-stretch: 0; VerticalLayout { padding: 16px; spacing: 10px;
+                                SectionLabel { text: Strings.selected-source; }
+                                CheckHeading { text: root.check-overview; wrap: char-wrap; }
+                                if root.check-source-loading : Body { text: Strings.checking-drive; }
+                                for field[i] in root.check-source-details : VerticalLayout { spacing: 8px;
                                     Divider {}
                                     CheckField { caption: field.label; value: field.value; }
                                 }
-                                if root.check-raw != "" : Row { alignment: start;
-                                    Action {
-                                        text: root.show-raw ? Strings.hide-details : Strings.health-details;
-                                        quiet: true; fit: true; icon: @image-url("icons/chevron.svg");
-                                        accessible-expanded: root.show-raw;
-                                        clicked => { root.show-raw = !root.show-raw; }
+                            } }
+                            if !root.check-source-loading && root.check-health != "" : Card {
+                                vertical-stretch: 0;
+                                VerticalLayout { padding: 16px; spacing: 10px;
+                                    CheckHeading { text: Strings.drive-health; }
+                                    Body { text: root.check-health; color: Palette.secondary; min-width: 0px; }
+                                    for field in root.check-health-details : VerticalLayout { spacing: 8px;
+                                        Divider {}
+                                        CheckField { caption: field.label; value: field.value; }
                                     }
-                                }
-                                if root.show-raw && root.check-raw != "" : Rectangle {
-                                    background: Palette.subtle; border-radius: Metrics.radius;
-                                    VerticalLayout { padding: 12px;
-                                        Body { text: root.check-raw; color: Palette.secondary; font-family: "DejaVu Sans Mono"; font-size: 12px; horizontal-alignment: left; wrap: char-wrap; min-width: 0px; }
+                                    if root.check-raw != "" : Row { alignment: start;
+                                        Action {
+                                            text: root.show-raw ? Strings.hide-details : Strings.health-details;
+                                            quiet: true; fit: true; icon: @image-url("icons/chevron.svg");
+                                            accessible-expanded: root.show-raw;
+                                            clicked => { root.show-raw = !root.show-raw; }
+                                        }
+                                    }
+                                    if root.show-raw && root.check-raw != "" : Rectangle {
+                                        background: Palette.subtle; border-radius: Metrics.radius;
+                                        VerticalLayout { padding: 12px;
+                                            Body { text: root.check-raw; color: Palette.secondary; font-family: "DejaVu Sans Mono"; font-size: 12px; horizontal-alignment: left; wrap: char-wrap; min-width: 0px; }
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if !root.check-running || root.partition-loading : Card {
-                            vertical-stretch: 0;
-                            VerticalLayout { padding: 16px; spacing: 10px;
-                                CheckHeading { text: Strings.partition-table; }
-                                Body { text: root.check-layout; color: Palette.secondary; min-width: 0px; }
-                                for finding[i] in root.check-findings : VerticalLayout { spacing: 8px;
-                                    Divider {}
-                                    HorizontalLayout { spacing: 12px;
-                                        if Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
-                                        Body { text: finding; color: Palette.ink; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; }
-                                        if !Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+                            if !root.check-source-loading : Card {
+                                vertical-stretch: 0;
+                                VerticalLayout { padding: 16px; spacing: 10px;
+                                    CheckHeading { text: Strings.partition-table; }
+                                    Body { text: root.check-layout; color: Palette.secondary; min-width: 0px; }
+                                    for finding[i] in root.check-findings : VerticalLayout { spacing: 8px;
+                                        Divider {}
+                                        HorizontalLayout { spacing: 12px;
+                                            if Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+                                            Body { text: finding; color: Palette.ink; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; }
+                                            if !Locale.rtl : Action { text: Strings.view-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(2, i); } }
+                                        }
                                     }
-                                }
-                                if root.check-partitions.length > 0 : VerticalLayout { spacing: 8px;
-                                    Divider {}
-                                    if !root.partition-loading : Choice { model: root.check-partitions; current-index <=> root.check-index; selected(i) => { root.check-index = i; root.clear-partition(); } }
-                                    Row { alignment: start; spacing: 8px; flex-wrap: wrap;
-                                        Action { text: Strings.inspect-partition; fit: true; enabled: !root.partition-loading; clicked => { root.open-partition(root.check-index); } }
-                                        Action { text: Strings.partition-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(1, root.check-index); } }
-                                    }
-                                    if root.partition-loading : Body { text: Strings.checking-drive; }
-                                    if root.partition-detail != "" : Rectangle {
-                                        background: Palette.subtle; border-radius: Metrics.radius;
-                                        VerticalLayout { padding: 12px;
-                                            Body { text: root.partition-detail; color: Palette.ink; min-width: 0px; }
+                                    if root.check-partitions.length > 0 : VerticalLayout { spacing: 8px;
+                                        Divider {}
+                                        if !root.partition-loading : Choice { model: root.check-partitions; current-index <=> root.check-index; selected(i) => { root.check-index = i; root.clear-partition(); } }
+                                        Row { alignment: start; spacing: 8px; flex-wrap: wrap;
+                                            Action { text: Strings.inspect-partition; fit: true; enabled: !root.partition-loading; clicked => { root.open-partition(root.check-index); } }
+                                            Action { text: Strings.partition-bytes; fit: true; enabled: !root.check-running; clicked => { root.view-sectors(1, root.check-index); } }
+                                        }
+                                        if root.partition-loading : Body { text: Strings.checking-drive; }
+                                        if root.partition-detail != "" : Rectangle {
+                                            background: Palette.subtle; border-radius: Metrics.radius;
+                                            VerticalLayout { padding: 12px;
+                                                Body { text: root.partition-detail; color: Palette.ink; min-width: 0px; }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                Row { alignment: start; spacing: 8px;
-                    Action { text: Strings.sources; fit: true; clicked => { root.page = 0; } }
-                    Action { text: Strings.sector-viewer; fit: true; enabled: root.can-view-sectors && !root.check-running; clicked => { root.view-sectors(0, 0); } }
                 }
             }
             if root.page == 4 : VerticalLayout { spacing: 10px;
@@ -1378,7 +1376,7 @@ export component AppWindow inherits Window {
                 Row { spacing: 8px; alignment: start;
                     Action { text: Strings.previous; enabled: root.sector-prev && !root.check-running; clicked => {root.sector-navigate(-1);} }
                     Action { text: Strings.next; enabled: root.sector-next && !root.check-running; clicked => {root.sector-navigate(1);} }
-                    Action { text: Strings.quick-check; clicked => {root.page = 3;} }
+                    Action { text: Strings.sources; clicked => { root.page = 0; } }
                 }
             }
             // Recovered files: filter, inspect, select, recover.

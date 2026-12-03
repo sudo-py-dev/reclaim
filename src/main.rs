@@ -681,7 +681,7 @@ impl Reclaim {
         };
         match receiver.try_recv() {
             Ok(CheckResult::Source(mut report)) => {
-                ui.set_check_overview(report.overview.as_str().into());
+                ui.set_check_overview(i18n::ltr(&report.overview).into());
                 ui.set_check_source_details(ModelRc::new(VecModel::from(std::mem::take(
                     &mut report.source_details,
                 ))));
@@ -2032,14 +2032,14 @@ fn register_drive_checks(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
             }
             let drive = state.drives.iter().find(|d| d.path == path).cloned();
             ui.set_check_running(true);
-            ui.set_check_overview(path.display().to_string().into());
+            ui.set_check_overview(i18n::ltr(&path.display().to_string()).into());
             ui.set_check_source_details(ModelRc::default());
             ui.set_check_findings(ModelRc::default());
             ui.set_check_partitions(ModelRc::default());
             ui.set_partition_detail("".into());
             ui.set_show_raw(false);
             ui.set_check_index(0);
-            ui.set_page(3);
+            ui.set_check_panel_open(true);
             let (sender, receiver) = mpsc::channel();
             state.check_receiver = Some(receiver);
             state.check_report = None;

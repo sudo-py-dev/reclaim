@@ -2431,7 +2431,8 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
         .next()
         .unwrap()
         .invoke_accessible_default_action();
-    assert_eq!(ui.get_page(), 3);
+    assert_eq!(ui.get_page(), 0);
+    assert!(ui.get_check_panel_open());
     let wait_for_check = || {
         let start = std::time::Instant::now();
         while ui.get_check_running() {
@@ -2480,7 +2481,7 @@ fn quick_check_opens_a_read_only_image_report_from_sources() {
     wait_for_check();
     assert_eq!(ui.get_page(), 4);
     assert_eq!(ui.get_sector_address(), "0x0");
-    ui.set_page(3);
+    ui.set_page(0);
     scroll_to_partitions();
     ElementHandle::find_by_accessible_label(&ui, "View partition bytes")
         .next()
