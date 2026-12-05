@@ -107,9 +107,7 @@ struct Reclaim {
     media: reclaim::ScanMedia,
     /// Recovery has its own worker, channel and stop flag, so it can run while
     /// a scan continues and stopping one never stops the other.
-    exporting: bool,
-    export_receiver: Option<mpsc::Receiver<Result<usize, String>>>,
-    export_cancel: Arc<AtomicBool>,
+    export_job: ExportJob,
     /// The latest recovery message, shown beside Recover; empty when none.
     recovery_status: String,
     started: Option<std::time::Instant>,
@@ -124,6 +122,22 @@ struct Reclaim {
     shown: ShownFiles,
     /// A slow candidate check named in the status line, and since when.
     long_check: Option<(&'static str, std::time::Instant)>,
+}
+/// The running recovery: whether it is active, where its result arrives and the
+/// flag that stops it. It lives apart from the scan, which can run at the same time.
+struct ExportJob {
+    active: bool,
+    receiver: Option<mpsc::Receiver<Result<usize, String>>>,
+    cancel: Arc<AtomicBool>,
+}
+impl Default for ExportJob {
+    fn default() -> Self {
+        Self {
+            active: false,
+            receiver: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 /// A candidate check is named in the status line only after it has run this
 /// long, so the many quick checks of a scan never make the line flicker.
@@ -201,9 +215,7 @@ impl Default for Reclaim {
             filter: String::new(),
             category: 0,
             media: reclaim::ScanMedia::ALL,
-            exporting: false,
-            export_receiver: None,
-            export_cancel: Arc::new(AtomicBool::new(false)),
+            export_job: ExportJob::default(),
             recovery_status: String::new(),
             started: None,
             source_stamp: None,
@@ -228,12 +240,12 @@ impl Reclaim {
         self.status = "Stopping after the current step…".into();
     }
     fn stop_recovery(&mut self) {
-        self.export_cancel.store(true, Ordering::Relaxed);
+        self.export_job.cancel.store(true, Ordering::Relaxed);
         self.recovery_status = "Stopping after the current step…".into();
     }
     /// A scan or a recovery is running, so the source must not change.
     fn working(&self) -> bool {
-        self.busy || self.exporting
+        self.busy || self.export_job.active
     }
     fn start(&mut self) {
         let Some(path) = self.source.clone() else {
@@ -507,7 +519,7 @@ impl Reclaim {
         let Some(source) = self.scanned_source.clone() else {
             return;
         };
-        if self.exporting {
+        if self.export_job.active {
             return;
         }
         self.saved_folder = None;
@@ -538,11 +550,11 @@ impl Reclaim {
         };
         self.last_destination = Some(directory.clone());
         let (tx, rx) = mpsc::sync_channel(1);
-        self.export_receiver = Some(rx);
+        self.export_job.receiver = Some(rx);
         self.recovery_status = "Recovering selected files…".into();
-        self.exporting = true;
-        self.export_cancel = Arc::new(AtomicBool::new(false));
-        let cancel = Arc::clone(&self.export_cancel);
+        self.export_job.active = true;
+        self.export_job.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = Arc::clone(&self.export_job.cancel);
         let alignment = self.source_alignment;
         let source_size = self.source_size;
         let work = move || {
@@ -606,7 +618,7 @@ impl Reclaim {
     }
     /// Collects a finished recovery; returns whether anything changed.
     fn poll_recovery(&mut self) -> bool {
-        let Some(rx) = &self.export_receiver else {
+        let Some(rx) = &self.export_job.receiver else {
             return false;
         };
         let result = match rx.try_recv() {
@@ -615,8 +627,8 @@ impl Reclaim {
             // Short: Open folder sits beside it for checking what was saved.
             Err(mpsc::TryRecvError::Disconnected) => Err("Recovery ended unexpectedly.".into()),
         };
-        self.export_receiver = None;
-        self.exporting = false;
+        self.export_job.receiver = None;
+        self.export_job.active = false;
         // Also after an error: files saved before it are in the folder.
         self.saved_folder = self.last_destination.clone();
         self.recovery_status = match result {
@@ -1045,10 +1057,10 @@ impl Reclaim {
                     .is_none_or(drives::Drive::scannable),
         );
         // While recovering, the same button stops the recovery.
-        ui.set_can_recover(self.exporting || selected > 0);
-        ui.set_recovering(self.exporting);
+        ui.set_can_recover(self.export_job.active || selected > 0);
+        ui.set_recovering(self.export_job.active);
         ui.set_recovery_status(i18n::t(&self.recovery_status).into());
-        ui.set_can_open_saved_folder(!self.exporting && self.saved_folder.is_some());
+        ui.set_can_open_saved_folder(!self.export_job.active && self.saved_folder.is_some());
         let review = self.destination_review.as_ref();
         ui.set_destination_review(review.is_some());
         ui.set_destination_same_drive(matches!(review, Some((_, drives::Destination::SameDrive))));
@@ -1647,7 +1659,7 @@ fn register_source_actions(ui: &AppWindow, state: &Rc<RefCell<Reclaim>>) {
     });
     action!(on_recover, |s: &mut Reclaim, _: &AppWindow| {
         // Recovery may start while a scan runs; a second press stops it.
-        if s.exporting {
+        if s.export_job.active {
             s.stop_recovery();
             return;
         }
@@ -2160,7 +2172,7 @@ mod slint_ui_tests;
 impl Drop for Reclaim {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
-        self.export_cancel.store(true, Ordering::Relaxed);
+        self.export_job.cancel.store(true, Ordering::Relaxed);
     }
 }
 // Prevent process-backed D-Bus addresses (including unixexec) from reaching
