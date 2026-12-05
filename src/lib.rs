@@ -1039,6 +1039,37 @@ pub(crate) fn scan_reader_with_buffer(
     scan_reader_with_filter(file, cancel, event, buffer_size, None, ScanMedia::ALL)
 }
 
+/// Counts the bytes of resident NTFS file data listed so far against a cap.
+struct ResidentBudget {
+    used: usize,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl ResidentBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            used: 0,
+            limit,
+            exceeded: false,
+        }
+    }
+
+    /// Whether `bytes` more still fit. Once one does not, later calls also say no.
+    fn take(&mut self, bytes: usize) -> bool {
+        if self.exceeded || self.used.saturating_add(bytes) > self.limit {
+            self.exceeded = true;
+            return false;
+        }
+        self.used += bytes;
+        true
+    }
+
+    fn exceeded(&self) -> bool {
+        self.exceeded
+    }
+}
+
 pub(crate) fn scan_reader_with_filter(
     file: &mut (impl Read + Seek),
     cancel: &AtomicBool,
@@ -1058,7 +1089,7 @@ pub(crate) fn scan_reader_with_filter(
         .max(262);
     let mut base = 0u64;
     let mut skip_until = 0u64;
-    let mut resident_bytes = 0usize;
+    let mut resident = ResidentBudget::new(LIMIT);
     let mut last_progress = std::time::Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -1098,13 +1129,11 @@ pub(crate) fn scan_reader_with_filter(
                     && readable.is_none_or(|check| check(offset, record_size as u64))
                 {
                     skip_until = offset + record_size as u64;
-                    resident_bytes += to_usize(found.size);
-                    if resident_bytes > LIMIT {
-                        return Err(io::Error::other(
-                            "NTFS resident data limit reached (64 MiB). Available results can still be exported.",
-                        ));
+                    // Past the cap, stop listing resident files but keep carving
+                    // the rest of the source; the limit is reported at the end.
+                    if resident.take(to_usize(found.size)) {
+                        event(Event::Found(found));
                     }
-                    event(Event::Found(found));
                 }
             }
             let mut next_format = detect_format(&carry[i..], media);
@@ -1290,6 +1319,11 @@ pub(crate) fn scan_reader_with_filter(
         if n == 0 {
             break;
         }
+    }
+    if resident.exceeded() {
+        return Err(io::Error::other(
+            "NTFS resident data limit reached (64 MiB). Available results can still be exported.",
+        ));
     }
     Ok(())
 }
@@ -1540,6 +1574,24 @@ fn stage_recovery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_budget_stops_listing_at_the_cap_and_stays_stopped() {
+        let mut budget = ResidentBudget::new(100);
+        assert!(budget.take(60));
+        assert!(!budget.exceeded());
+        assert!(budget.take(40), "exactly the cap still fits");
+        assert!(!budget.take(1));
+        assert!(budget.exceeded());
+        assert!(!budget.take(0), "once exceeded, nothing more is listed");
+    }
+
+    #[test]
+    fn resident_budget_survives_a_huge_size_without_overflow() {
+        let mut budget = ResidentBudget::new(100);
+        assert!(!budget.take(usize::MAX));
+        assert!(budget.exceeded());
+    }
     #[test]
     fn carved_files_across_pieces_are_checked_again_on_recovery() {
         let png = include_bytes!("../tests/fixtures/real.png");
