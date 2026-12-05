@@ -1609,13 +1609,15 @@ mod tests {
     }
 
     fn long_names_keep_their_extension_and_tar_pairs() {
+        let extension = |name: &str| name.split_once('.').map(|(_, rest)| rest.to_owned());
         let long = "a".repeat(300);
-        assert!(portable_name(&format!("{long}.jpg")).ends_with(".jpg"));
+        let jpg = portable_name(&format!("{long}.jpg"));
+        assert_eq!(extension(&jpg).as_deref(), Some("jpg"));
         let archive = portable_name(&format!("{long}.tar.gz"));
-        assert!(archive.ends_with(".tar.gz"), "{archive}");
+        assert_eq!(extension(&archive).as_deref(), Some("tar.gz"));
         assert!(archive.len() <= 200);
         let upper = portable_name(&format!("{long}.TAR.XZ"));
-        assert!(upper.ends_with(".TAR.XZ"), "{upper}");
+        assert_eq!(extension(&upper).as_deref(), Some("TAR.XZ"));
     }
 
     #[test]
