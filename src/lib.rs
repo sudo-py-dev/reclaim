@@ -1608,6 +1608,7 @@ mod tests {
         assert!(budget.exceeded());
     }
 
+    #[test]
     fn long_names_keep_their_extension_and_tar_pairs() {
         let extension = |name: &str| name.split_once('.').map(|(_, rest)| rest.to_owned());
         let long = "a".repeat(300);
