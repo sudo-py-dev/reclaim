@@ -39,8 +39,8 @@ fn live_usb_export_to_source_drive_is_blocked_before_any_write() {
         extents: None,
     }];
     app.export(directory.clone());
-    assert!(!app.exporting);
-    assert!(app.export_receiver.is_none());
+    assert!(!app.export_job.active);
+    assert!(app.export_job.receiver.is_none());
     assert!(app.recovery_status.contains("different physical drive"));
     assert_eq!(std::fs::read_dir(directory).unwrap().count(), before);
 }
@@ -85,11 +85,12 @@ fn recovery_exports_only_selected_files_matching_current_filters() {
         .collect();
         app.export(directory.clone());
         if expected.is_empty() {
-            assert!(!app.exporting);
-            assert!(app.export_receiver.is_none());
+            assert!(!app.export_job.active);
+            assert!(app.export_job.receiver.is_none());
         } else {
             let result = app
-                .export_receiver
+                .export_job
+                .receiver
                 .as_ref()
                 .unwrap()
                 .recv_timeout(Duration::from_secs(5))
@@ -298,11 +299,11 @@ fn recovery_reads_offsets_beyond_the_unused_byte_total() {
     }];
     app.export(directory.path().to_owned());
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while app.exporting && std::time::Instant::now() < deadline {
+    while app.export_job.active && std::time::Instant::now() < deadline {
         app.poll();
         std::thread::yield_now();
     }
-    assert!(!app.exporting, "export did not finish");
+    assert!(!app.export_job.active, "export did not finish");
     assert!(
         app.recovery_status.starts_with("Saved"),
         "{}",
@@ -335,13 +336,13 @@ fn disconnected_workers_stop_busy_state_without_overwriting_completed_results() 
     let (_scan, rx) = mpsc::sync_channel(1);
     app.receiver = Some(rx);
     app.status = "Scanning for recoverable files…".into();
-    app.exporting = true;
+    app.export_job.active = true;
     let (tx, rx) = mpsc::sync_channel::<Result<usize, String>>(1);
-    app.export_receiver = Some(rx);
+    app.export_job.receiver = Some(rx);
     drop(tx);
     app.poll();
-    assert!(!app.exporting);
-    assert!(app.export_receiver.is_none());
+    assert!(!app.export_job.active);
+    assert!(app.export_job.receiver.is_none());
     assert!(app.recovery_status.contains("Recovery ended unexpectedly"));
     assert!(app.busy);
     assert!(app.scan_error.is_none());
@@ -445,11 +446,11 @@ fn scanned_source(app: &mut Reclaim) -> (tempfile::TempPath, Arc<std::fs::File>)
 
 fn finish_recovery(app: &mut Reclaim) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while app.exporting && std::time::Instant::now() < deadline {
+    while app.export_job.active && std::time::Instant::now() < deadline {
         app.poll();
         std::thread::yield_now();
     }
-    assert!(!app.exporting, "recovery did not finish");
+    assert!(!app.export_job.active, "recovery did not finish");
     assert!(
         app.recovery_status.starts_with("Saved"),
         "{}",
@@ -471,7 +472,7 @@ fn recovery_while_scanning_keeps_the_scan_running_and_its_cursor_in_place() {
     (&*handle).seek(SeekFrom::Start(1234)).unwrap();
     let directory = tempfile::tempdir().unwrap();
     app.export(directory.path().to_owned());
-    assert!(app.exporting);
+    assert!(app.export_job.active);
     assert!(app.busy);
     finish_recovery(&mut app);
     assert_eq!(
@@ -494,26 +495,26 @@ fn recovery_while_scanning_keeps_the_scan_running_and_its_cursor_in_place() {
 fn stopping_recovery_and_stopping_the_scan_are_independent() {
     let mut app = Reclaim::default();
     app.busy = true;
-    app.exporting = true;
+    app.export_job.active = true;
     app.stop_recovery();
-    assert!(app.export_cancel.load(Ordering::Relaxed));
+    assert!(app.export_job.cancel.load(Ordering::Relaxed));
     assert!(!app.cancel.load(Ordering::Relaxed));
     let mut app = Reclaim::default();
     app.busy = true;
-    app.exporting = true;
+    app.export_job.active = true;
     app.stop_operation();
     assert!(app.cancel.load(Ordering::Relaxed));
-    assert!(!app.export_cancel.load(Ordering::Relaxed));
+    assert!(!app.export_job.cancel.load(Ordering::Relaxed));
 }
 
 #[test]
 fn a_second_recovery_cannot_start_while_one_runs() {
     let mut app = Reclaim::default();
     let _source = scanned_source(&mut app);
-    app.exporting = true;
+    app.export_job.active = true;
     let directory = tempfile::tempdir().unwrap();
     app.export(directory.path().to_owned());
-    assert!(app.export_receiver.is_none());
+    assert!(app.export_job.receiver.is_none());
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 
