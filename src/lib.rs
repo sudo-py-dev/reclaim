@@ -216,6 +216,27 @@ fn portable_name(name: &str) -> String {
     name
 }
 
+/// Longest full path Windows accepts without long path support, without the final NUL.
+const WINDOWS_PATH_LIMIT: usize = 259;
+/// Room kept for a " (10000)" suffix added when a name already exists.
+const SUFFIX_ROOM: usize = 8;
+/// Shortest name worth keeping before giving up and leaving the name as it is.
+const SHORTEST_NAME: usize = 12;
+
+/// Shortens a file name so `directory\name` fits `limit` characters, keeping its
+/// extension. A directory that leaves almost no room keeps the name unchanged.
+fn fit_name_to_path(name: &str, directory_chars: usize, limit: usize) -> String {
+    let budget = limit.saturating_sub(directory_chars + 1 + SUFFIX_ROOM);
+    if name.chars().count() <= budget || budget < SHORTEST_NAME {
+        return name.to_owned();
+    }
+    let extension = long_name_extension(name).map_or_default(|ext| format!(".{ext}"));
+    let keep = budget.saturating_sub(extension.chars().count()).max(1);
+    let stem = name.strip_suffix(extension.as_str()).unwrap_or(name);
+    let stem: String = stem.chars().take(keep).collect();
+    format!("{stem}{extension}")
+}
+
 /// The extension kept when a long name is shortened: the last one, or `tar.gz`
 /// style pairs so a compressed archive stays recognizable.
 fn long_name_extension(name: &str) -> Option<String> {
@@ -1438,6 +1459,15 @@ pub fn recover_unique(
     number: usize,
 ) -> io::Result<std::path::PathBuf> {
     let name = found.recovery_name(number);
+    let name = if cfg!(windows) {
+        fit_name_to_path(
+            &name,
+            directory.as_os_str().to_string_lossy().chars().count(),
+            WINDOWS_PATH_LIMIT,
+        )
+    } else {
+        name
+    };
     let path = Path::new(&name);
     let stem = path
         .file_stem()
@@ -1619,6 +1649,24 @@ mod tests {
         assert!(archive.len() <= 200);
         let upper = portable_name(&format!("{long}.TAR.XZ"));
         assert_eq!(extension(&upper).as_deref(), Some("TAR.XZ"));
+    }
+
+    #[test]
+    fn names_are_fitted_to_the_windows_path_limit() {
+        let name = format!("{}.tar.gz", "n".repeat(120));
+        let fitted = fit_name_to_path(&name, 200, 259);
+        assert!(
+            200 + 1 + fitted.chars().count() + SUFFIX_ROOM <= 259,
+            "{fitted}"
+        );
+        assert!(
+            fitted
+                .split_once('.')
+                .is_some_and(|(_, rest)| rest == "tar.gz")
+        );
+        assert_eq!(fit_name_to_path("short.jpg", 100, 259), "short.jpg");
+        // No room at all: leave the name alone rather than mangle it.
+        assert_eq!(fit_name_to_path(&name, 250, 259), name);
     }
 
     #[test]
