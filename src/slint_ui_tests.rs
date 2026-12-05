@@ -1140,7 +1140,7 @@ fn layout_is_clear_and_steady_on_every_page_language_and_size() {
     };
     let recovering = || {
         let mut state = scanning();
-        state.exporting = true;
+        state.export_job.active = true;
         state.recovery_status = "Recovering selected files…".into();
         state
     };
@@ -1634,7 +1634,7 @@ fn destination_review_offers_a_safe_choice_and_never_accepts_the_source_drive() 
     let mut state = Reclaim::default();
     state.destination_review = Some((folder, drives::Destination::SameDrive));
     state.save_to_unconfirmed_destination();
-    assert!(!state.exporting && state.destination_review.is_none());
+    assert!(!state.export_job.active && state.destination_review.is_none());
 }
 
 #[test]
@@ -1704,7 +1704,7 @@ fn stop_buttons_are_filled_red_in_light_and_dark() {
         validation: reclaim::Validation::StructureChecked,
     });
     state.busy = true;
-    state.exporting = true;
+    state.export_job.active = true;
     state.status = "Scanning for recoverable files…".into();
     for dark in [false, true] {
         ui.global::<Palette<'_>>()
