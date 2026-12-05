@@ -1466,12 +1466,25 @@ pub fn recover_reader(
     Ok(())
 }
 
-fn stage_recovery(
-    input: &mut (impl Read + Seek),
-    directory: &Path,
-    found: &Found,
-) -> io::Result<tempfile::NamedTempFile> {
-    if (found.size == 0 && found.resident_data.is_none())
+/// How a staged copy is checked before it is published, decided from the
+/// candidate alone so each rule can be tested without a source.
+#[derive(Debug, PartialEq, Eq)]
+enum RecoveryCheck {
+    /// A format with a seekable structure check that does not load the file.
+    Large,
+    /// The filesystem record gave the exact pieces; bytes are copied as stored.
+    AsStored,
+    /// A ZIP above the in-memory limit, checked by its central directory.
+    LargeZip,
+    /// Loaded and validated by content, then compared to what the scan found.
+    Content,
+    /// Nothing further to check.
+    None,
+}
+
+/// Whether a candidate's size and offset make a recoverable range.
+fn recovery_range_is_valid(found: &Found) -> bool {
+    !((found.size == 0 && found.resident_data.is_none())
         || (found.size > LIMIT as u64
             && found.extents.is_none()
             && !(found.kind == "zip" && found.size <= u64::from(u32::MAX) + 65557)
@@ -1480,8 +1493,39 @@ fn stage_recovery(
             .resident_data
             .as_ref()
             .is_some_and(|bytes| bytes.len() as u64 != found.size)
-        || found.offset.checked_add(found.size).is_none()
+        || found.offset.checked_add(found.size).is_none())
+}
+
+fn recovery_check(found: &Found) -> RecoveryCheck {
+    let filesystem_record = found.original_name.is_some() || found.ntfs.is_some();
+    let verified = matches!(
+        found.validation,
+        Validation::ImageDecoded | Validation::StructureChecked
+    );
+    if (found.size > LIMIT as u64 || large::seek_only(found.kind))
+        && large::supports_result(found.kind)
+        && (!filesystem_record || found.validation == Validation::StructureChecked)
     {
+        RecoveryCheck::Large
+    } else if filesystem_record && found.extents.is_some() && !verified {
+        // Carved files that cross free-space pieces also carry extents, but
+        // were checked by content when found, so they are checked again.
+        RecoveryCheck::AsStored
+    } else if found.kind == "zip" && found.size > LIMIT as u64 {
+        RecoveryCheck::LargeZip
+    } else if verified || formats::supported(found.kind) {
+        RecoveryCheck::Content
+    } else {
+        RecoveryCheck::None
+    }
+}
+
+fn stage_recovery(
+    input: &mut (impl Read + Seek),
+    directory: &Path,
+    found: &Found,
+) -> io::Result<tempfile::NamedTempFile> {
+    if !recovery_range_is_valid(found) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Candidate range is invalid",
@@ -1495,7 +1539,10 @@ fn stage_recovery(
     } else {
         directory
     };
-    let mut output = tempfile::NamedTempFile::new_in(directory)?;
+    // A visible prefix, so a leftover from a crash is recognizable as Reclaim's.
+    let mut output = tempfile::Builder::new()
+        .prefix("reclaim-partial-")
+        .tempfile_in(directory)?;
     let copied = io::copy(&mut FoundReader::new(input, found)?, &mut output)?;
     if copied != found.size {
         return Err(io::Error::new(
@@ -1503,77 +1550,126 @@ fn stage_recovery(
             "Source changed or candidate is truncated",
         ));
     }
-    let filesystem_record = found.original_name.is_some() || found.ntfs.is_some();
-    if (found.size > LIMIT as u64 || large::seek_only(found.kind))
-        && large::supports_result(found.kind)
-        && (!filesystem_record || found.validation == Validation::StructureChecked)
-    {
-        let cancel = AtomicBool::new(false);
-        let actual = large::inspect(output.as_file_mut(), 0, found.kind, &cancel)?;
-        if !actual.is_some_and(|result| {
-            result.size == found.size
-                && (result.kind == found.kind
-                    || (found.resident_data.is_some()
-                        && matches!(found.kind, "ogg" | "opus" | "ogv")
-                        && matches!(result.kind, "ogg" | "opus" | "ogv")))
-                && result.validation == found.validation
-        }) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Recovered file failed format checks. The source may have changed since scanning.",
-            ));
+    match recovery_check(found) {
+        RecoveryCheck::Large => check_large_copy(&mut output, found)?,
+        RecoveryCheck::AsStored | RecoveryCheck::None => {}
+        RecoveryCheck::LargeZip => {
+            if zip::large_end(output.as_file_mut(), 0, &AtomicBool::new(false))? != Some(found.size)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Recovered ZIP failed directory validation",
+                ));
+            }
         }
-    } else if filesystem_record
-        && found.extents.is_some()
-        && !matches!(
-            found.validation,
-            Validation::ImageDecoded | Validation::StructureChecked
-        )
-    {
-        // The filesystem record gave the exact pieces and length; the bytes
-        // are copied as stored, without second-guessing them by content.
-        // Carved files that cross free-space pieces also carry extents, but
-        // were checked by content when found, so they are checked again below.
-    } else if found.kind == "zip" && found.size > LIMIT as u64 {
-        if zip::large_end(output.as_file_mut(), 0, &AtomicBool::new(false))? != Some(found.size) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Recovered ZIP failed directory validation",
-            ));
-        }
-    } else if matches!(
-        found.validation,
-        Validation::ImageDecoded | Validation::StructureChecked
-    ) || formats::supported(found.kind)
-    {
-        output.seek(SeekFrom::Start(0))?;
-        let mut bytes = Vec::new();
-        output
-            .by_ref()
-            .take(found.size.saturating_add(1))
-            .read_to_end(&mut bytes)?;
-        let checked = validation::validate(found.kind, &bytes, &AtomicBool::new(false));
-        let resident_metadata = found.validation == Validation::MetadataChecked
-            && found.resident_data.is_some()
-            && found.ntfs.is_some();
-        if checked.is_none() || (!resident_metadata && checked != Some(found.validation)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                if found.validation == Validation::ImageDecoded {
-                    "Recovered image failed validation. The source may have changed since scanning."
-                } else {
-                    "Recovered file failed format checks. The source may have changed since scanning."
-                },
-            ));
-        }
+        RecoveryCheck::Content => check_content_copy(&mut output, found)?,
     }
     output.as_file().sync_all()?;
     Ok(output)
 }
 
+fn check_large_copy(output: &mut tempfile::NamedTempFile, found: &Found) -> io::Result<()> {
+    let cancel = AtomicBool::new(false);
+    let actual = large::inspect(output.as_file_mut(), 0, found.kind, &cancel)?;
+    let same_kind = |result: &large::Candidate| {
+        result.kind == found.kind
+            || (found.resident_data.is_some()
+                && matches!(found.kind, "ogg" | "opus" | "ogv")
+                && matches!(result.kind, "ogg" | "opus" | "ogv"))
+    };
+    if actual.is_some_and(|result| {
+        result.size == found.size && same_kind(&result) && result.validation == found.validation
+    }) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Recovered file failed format checks. The source may have changed since scanning.",
+        ))
+    }
+}
+
+fn check_content_copy(output: &mut tempfile::NamedTempFile, found: &Found) -> io::Result<()> {
+    output.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    output
+        .by_ref()
+        .take(found.size.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let checked = validation::validate(found.kind, &bytes, &AtomicBool::new(false));
+    let resident_metadata = found.validation == Validation::MetadataChecked
+        && found.resident_data.is_some()
+        && found.ntfs.is_some();
+    if checked.is_none() || (!resident_metadata && checked != Some(found.validation)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            if found.validation == Validation::ImageDecoded {
+                "Recovered image failed validation. The source may have changed since scanning."
+            } else {
+                "Recovered file failed format checks. The source may have changed since scanning."
+            },
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(kind: &'static str, size: u64, validation: Validation) -> Found {
+        Found {
+            offset: 0,
+            size,
+            kind,
+            selected: true,
+            validation,
+            original_name: None,
+            resident_data: None,
+            ntfs: None,
+            extents: None,
+        }
+    }
+
+    #[test]
+    fn recovery_range_rejects_empty_oversized_and_overflowing_candidates() {
+        assert!(recovery_range_is_valid(&candidate(
+            "png",
+            10,
+            Validation::ImageDecoded
+        )));
+        assert!(!recovery_range_is_valid(&candidate(
+            "png",
+            0,
+            Validation::ImageDecoded
+        )));
+        let over = LIMIT as u64 + 1;
+        assert!(!recovery_range_is_valid(&candidate(
+            "png",
+            over,
+            Validation::ImageDecoded
+        )));
+        let mut wrapped = candidate("png", 10, Validation::ImageDecoded);
+        wrapped.offset = u64::MAX - 5;
+        assert!(!recovery_range_is_valid(&wrapped));
+        let mut resident = candidate("txt", 4, Validation::MetadataChecked);
+        resident.resident_data = Some(vec![0; 3].into());
+        assert!(!recovery_range_is_valid(&resident));
+    }
+
+    #[test]
+    fn recovery_check_picks_one_rule_per_candidate() {
+        let image = candidate("png", 10, Validation::ImageDecoded);
+        assert_eq!(recovery_check(&image), RecoveryCheck::Content);
+        let big_zip = candidate("zip", LIMIT as u64 + 1, Validation::StructureChecked);
+        assert_eq!(recovery_check(&big_zip), RecoveryCheck::LargeZip);
+        let mut stored = candidate("bin", 10, Validation::Unverified);
+        stored.original_name = Some("a.bin".into());
+        stored.extents = Some(vec![(0, 10)].into());
+        assert_eq!(recovery_check(&stored), RecoveryCheck::AsStored);
+        let plain = candidate("unknown-kind", 10, Validation::Unverified);
+        assert_eq!(recovery_check(&plain), RecoveryCheck::None);
+    }
 
     #[test]
     fn resident_budget_stops_listing_at_the_cap_and_stays_stopped() {
