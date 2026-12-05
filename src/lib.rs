@@ -202,10 +202,7 @@ fn portable_name(name: &str) -> String {
         name = "Recovered file".into();
     }
     if name.len() > 200 {
-        let ext = name
-            .rsplit_once('.')
-            .map(|(_, ext)| ext.to_owned())
-            .filter(|ext| ext.len() <= 20);
+        let ext = long_name_extension(&name);
         let mut end = 170.min(name.len());
         while !name.is_char_boundary(end) {
             end -= 1;
@@ -217,6 +214,21 @@ fn portable_name(name: &str) -> String {
         }
     }
     name
+}
+
+/// The extension kept when a long name is shortened: the last one, or `tar.gz`
+/// style pairs so a compressed archive stays recognizable.
+fn long_name_extension(name: &str) -> Option<String> {
+    let (stem, last) = name.rsplit_once('.')?;
+    if last.len() > 20 {
+        return None;
+    }
+    if let Some((_, tar)) = stem.rsplit_once('.')
+        && tar.eq_ignore_ascii_case("tar")
+    {
+        return Some(format!("{tar}.{last}"));
+    }
+    Some(last.to_owned())
 }
 
 #[derive(Debug)]
@@ -1495,7 +1507,10 @@ fn stage_recovery(
     } else {
         directory
     };
-    let mut output = tempfile::NamedTempFile::new_in(directory)?;
+    // A visible prefix, so a leftover from a crash is recognizable as Reclaim's.
+    let mut output = tempfile::Builder::new()
+        .prefix("reclaim-partial-")
+        .tempfile_in(directory)?;
     let copied = io::copy(&mut FoundReader::new(input, found)?, &mut output)?;
     if copied != found.size {
         return Err(io::Error::new(
@@ -1592,6 +1607,27 @@ mod tests {
         assert!(!budget.take(usize::MAX));
         assert!(budget.exceeded());
     }
+
+    #[test]
+    fn long_names_keep_their_extension_and_tar_pairs() {
+        let extension = |name: &str| name.split_once('.').map(|(_, rest)| rest.to_owned());
+        let long = "a".repeat(300);
+        let jpg = portable_name(&format!("{long}.jpg"));
+        assert_eq!(extension(&jpg).as_deref(), Some("jpg"));
+        let archive = portable_name(&format!("{long}.tar.gz"));
+        assert_eq!(extension(&archive).as_deref(), Some("tar.gz"));
+        assert!(archive.len() <= 200);
+        let upper = portable_name(&format!("{long}.TAR.XZ"));
+        assert_eq!(extension(&upper).as_deref(), Some("TAR.XZ"));
+    }
+
+    #[test]
+    fn long_names_without_a_usable_extension_are_still_cut() {
+        let long = "b".repeat(300);
+        assert!(portable_name(&long).len() <= 200);
+        assert!(portable_name(&format!("{long}.{}", "x".repeat(30))).len() <= 200);
+    }
+
     #[test]
     fn carved_files_across_pieces_are_checked_again_on_recovery() {
         let png = include_bytes!("../tests/fixtures/real.png");
