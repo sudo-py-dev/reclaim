@@ -2,7 +2,7 @@
 
 For a user-focused overview, see the [main README](../README.md).
 
-A Rust desktop app for recovering file candidates from drives and raw disk images. The desktop searches unallocated clusters using a filesystem allocation map and opens source data read-only. The lower-level full-source signature API retains limited deleted NTFS resident-record recovery.
+A Rust desktop app for recovering file candidates from drives and raw disk images. The desktop opens source data read-only. It first lists deleted files that NTFS, FAT, exFAT and ext3/ext4 records still describe, then searches unallocated clusters, found through the filesystem allocation map, by file signature. See [unused-space scanning](UNUSED_SPACE_SCANNING.md) for both passes. The lower-level full-source signature API retains limited deleted NTFS resident-record recovery.
 
 ## Features
 
@@ -10,7 +10,7 @@ A Rust desktop app for recovering file candidates from drives and raw disk image
 - **Unused-space default:** NTFS, FAT12/16/32, exFAT, ext2/3/4, and HFS+/HFSX volume maps (ReFS is detected and refused); occupied clusters and filesystem metadata are excluded from signature carving. No full-source fallback.
 - **Live scan results:** unused-byte progress, cancellation, and recoverable partial results.
 - **Filtered recovery:** search by filename, extension, or source offset; filter by file category. Recovery saves only selected files matching the active filters.
-- **Safe output naming:** original NTFS leaf names when available, generated names otherwise, and numeric suffixes to avoid replacing existing files.
+- **Safe output naming:** original names from NTFS records, FAT/exFAT directory entries and ext3/ext4 journaled directory blocks when available, generated names otherwise, and numeric suffixes to avoid replacing existing files.
 - **Localization:** saved language preference, ten matching translation catalogs, mirrored Hebrew/Arabic layouts, and isolated mixed-direction filenames and paths.
 - **Desktop interface:** Slint with light/dark appearance, SVG icons, animated controls and progress, a scrollable drive list, and an integrated recovery guide.
 
@@ -64,8 +64,8 @@ Disk images use ordinary file permissions. Reclaim does not unmount drives, unlo
 | Archives and applications | ZIP, 7z, RAR5, CAB, TAR, GZIP, XAR, JAR, APK |
 | Programs and installers | EXE/DLL, ELF, MSI/MSP/MST, DEB, RPM, DEX, XAR-based PKG, uncompressed SWF |
 | Compound documents | OLE/CFB (generic `ole` unless an Installer root CLSID identifies MSI/MSP/MST) |
-| Audio and video | WAV, AIFF/AIFC, known-length AU, single-segment RIFF AVI, Standard MIDI |
-| NTFS metadata | Supported deleted FILE records with resident unnamed DATA; original Unicode leaf names and inline contents |
+| Audio and video | MP4, WAV, RF64/BW64, AIFF/AIFC, known-length AU, single-segment RIFF AVI, MKV/WebM, Ogg (Vorbis, Opus, Theora), Standard MIDI |
+| Filesystem records | Deleted NTFS FILE records (resident data or cluster runs), FAT12/16/32 and exFAT directory entries, ext3/ext4 inode copies in the journal; original names where the record keeps them. See [unused-space scanning](UNUSED_SPACE_SCANNING.md#deleted-files-from-filesystem-records). |
 
 Images receive decoding/structural validation. Other results are identified as unverified candidates or checked NTFS records. ZIP-based document/application extensions are inferred from archive metadata.
 
@@ -75,8 +75,8 @@ See [file-format research and coverage](FILE_FORMAT_RESEARCH.md) for primary sou
 
 Reclaim is not a complete filesystem recovery suite. A signature match does not establish that a file was deleted or that all its contents are usable. Overwritten or TRIM-erased data cannot be reconstructed by the scanner.
 
-- Whole-file carving probes are capped at 64 MiB. WAV, AVI, AIFF, AIFC and AU can exceed that threshold using declared lengths. SQLite checks page one, TAR checks entry headers, 7z checks its start and next-header CRCs, and Ogg checks one page at a time. These paths use bounded memory during scanning and export. Carving streams results without a fixed result count. Classic ZIP archives with known local entry sizes can exceed 64 MiB (up to the classic ZIP offset range) using bounded-memory directory checks; large ZIP-based packages are reported as ZIP. ZIP entry payloads are not decompressed or CRC-verified. Captured NTFS resident data has a separate 64 MiB memory budget.
-- Original folder reconstruction, restoring timestamps, fragmented-file reconstruction, and APFS allocation maps are not implemented. NTFS runlists are read for the MFT/$Bitmap allocation map only, not general deleted-file reconstruction. Split NTFS attributes needing ATTRIBUTE_LIST extents and whole-disk MBR/GPT sources are rejected; select a formatted volume instead.
+- Whole-file carving probes are capped at 64 MiB. WAV, AVI, AIFF, AIFC and AU can exceed that threshold using declared lengths, and MP4, MKV/WebM and RF64/BW64 by walking their container framing. SQLite checks page one, TAR checks entry headers, 7z checks its start and next-header CRCs, and Ogg checks one page at a time. These paths use bounded memory during scanning and export. Carving streams results without a fixed result count. Classic ZIP archives with known local entry sizes can exceed 64 MiB (up to the classic ZIP offset range) using bounded-memory directory checks; large ZIP-based packages are reported as ZIP. ZIP entry payloads are not decompressed or CRC-verified. Captured NTFS resident data has a separate 64 MiB memory budget.
+- Original folder reconstruction, restoring timestamps, and APFS allocation maps are not implemented. Fragmented files are rebuilt when a filesystem record lists their pieces (NTFS cluster runs, exFAT FAT chains, ext3/ext4 journaled extent trees or block maps, ext2/ext3 indirect blocks), or when carving joins free ranges in disk order; other fragmented files can come back truncated or be rejected by their format check. Split NTFS attributes needing ATTRIBUTE_LIST extents and whole-disk MBR/GPT sources are rejected; select a formatted volume instead.
 - `scan_unused_reader` is the desktop entry point. `scan_reader` remains a full-source API for tests and explicit lower-level use. Deleted resident NTFS recovery inside allocated MFT clusters is excluded from the desktop unused-space mode.
 - MKV and WebM carving requires a finite EBML Segment with finite-sized direct children, including Info, Tracks, and a Cluster. The probe checks the element framing inside those three children. RF64 and BW64 carving follows the 64-bit size fields in a table-free `ds64` chunk. These probes check container framing and skip payload decoding.
 - ZIP64/multipart archives, ZIP archives over 64 MiB that require data descriptors, unknown-length AU streams, and multi-segment OpenDML AVI are unsupported.

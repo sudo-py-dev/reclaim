@@ -2,7 +2,7 @@
   <img src="assets/icons/reclaim.png" alt="Reclaim app icon" width="88">
   <h1>Reclaim</h1>
   <p><strong>Get back deleted photos, documents and other files.</strong></p>
-  <p>Free, open source, and scanning never changes your drive.<br>For Windows, macOS and Linux, in 7 languages.</p>
+  <p>Free, open source, and scanning never changes your drive.<br>For Windows, macOS and Linux, in 10 languages.</p>
 
 [**Download Reclaim**](#download) · [Lost files just now?](#lost-files-just-now-do-this-first) · [How to recover](#how-to-recover-your-files) · [Problems and fixes](#problems-and-fixes)
 
@@ -53,10 +53,10 @@ Pick the file for your computer from the **[latest release](https://github.com/s
 
 - **Windows:** run the installer. It adds Reclaim to the Start menu and includes an uninstaller. If Windows shows *"Windows protected your PC"*, click **More info**, then **Run anyway**.
 - **Mac:** open the `.pkg` file to install Reclaim in Applications. Reclaim isn't notarized by Apple yet, so the first time macOS may block it. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
-- **Ubuntu / Debian:** open a terminal in the folder you downloaded the file to and run the command below, using the version number in your file name. It needs Ubuntu 22.04, Debian 12 or newer.
+- **Ubuntu / Debian:** open a terminal in the folder you downloaded the file to and run the command below. It needs Ubuntu 22.04, Debian 12 or newer.
 
   ```sh
-  sudo apt install ./reclaim_0.2.6_amd64.deb
+  sudo apt install ./reclaim_*_amd64.deb
   ```
 - **Portable ZIP:** unzip it into a folder (or onto a USB stick) and run the `reclaim` program inside. On Mac and Linux you may first need to run `chmod +x reclaim-*` in that folder.
 
@@ -84,9 +84,9 @@ In **Sources**, select a drive or open a raw image and choose **Quick Drive Chec
 ### Good to know
 
 - **Scan soon.** The longer the drive is used, the more deleted data gets overwritten.
-- **Names may change.** Reclaim finds files by their contents, so most come back with new names like `Image 0001.jpg` and without their original folders. Open them to see what they are.
+- **Names may change.** When the drive still keeps a record of a deleted file (NTFS, FAT, exFAT, and ext3/ext4 through its journal), Reclaim lists it first with its original name. Other files are found by their contents, so they come back with new names like `Image 0001.jpg`. Neither kind gets its original folders back. Open the files to see what they are.
 - **Some files may be damaged or incomplete**, even if they appear in the list. Check them before relying on them.
-- **Large files:** WAV, RF64, BW64, AVI, MKV, WebM, AIFF, AIFC, AU, Ogg, SQLite, TAR, 7z, and supported classic ZIP files can exceed 64 MiB. Other formats that require whole-file buffering may still hit that limit.
+- **Large files:** MP4, WAV, RF64, BW64, AVI, MKV, WebM, AIFF, AIFC, AU, Ogg, SQLite, TAR, 7z, and supported classic ZIP files can exceed 64 MiB. Other formats that require whole-file buffering may still hit that limit.
 - **Results are not saved** when you close Reclaim. Recover what you need first.
 - **No deletion dates.** Reclaim can't tell when a file was deleted.
 - **Works with the keyboard.** In the results, press Tab to reach the list, use the arrow keys to move between files, Space to tick one and Enter to see its details. Reclaim also follows your system's reduce-motion setting.
@@ -99,10 +99,10 @@ In **Sources**, select a drive or open a raw image and choose **Quick Drive Chec
 | Documents and ebooks | PDF, Word, Excel, PowerPoint, OpenDocument, EPUB |
 | Archives | ZIP, 7z, RAR5, CAB, TAR, GZIP, XAR, JAR, APK |
 | Programs and installers | EXE, DLL, ELF, MSI, DEB, RPM, DEX, PKG |
-| Audio and video | WAV, RF64, BW64, AIFF, AU, MIDI, AVI, MKV, WebM, Ogg Vorbis, Opus, Theora, Flash (SWF) |
+| Audio and video | MP4, WAV, RF64, BW64, AIFF, AU, MIDI, AVI, MKV, WebM, Ogg Vorbis, Opus, Theora, Flash (SWF) |
 | Databases | SQLite |
 
-Common video formats such as MP4 and MOV can't be found yet. Technical details are in the [format report](docs/FILE_FORMAT_RESEARCH.md).
+MOV videos (from iPhones and many cameras) and HEIC photos come back only while the drive still keeps a record of the deleted file. They can't yet be found by their contents alone. Technical details are in the [format report](docs/FILE_FORMAT_RESEARCH.md).
 
 ## Common questions
 
