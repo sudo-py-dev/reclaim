@@ -42,6 +42,10 @@ reason = "Only Slint's required backend may depend on this helper; application c
 name = "open"
 reason = "Do not launch external programs to open files or URLs."
 
+[[bans.deny]]
+name = "chrono"
+reason = "Unmaintained (RUSTSEC-2026-0543). Use jiff for dates and times."
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
