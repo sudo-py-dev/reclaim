@@ -184,7 +184,7 @@ i-slint-backend-testing = { version = "=1.18.1", features = ["renderer-software"
 # Project audit (tests/audit): parse the source and configuration.
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
 quote = "=1.0.47"
-serde = "=1.0.229"
+serde = "=1.0.230"
 syn = { version = "=2.0.119", features = ["full", "visit"] }
 toml = "=1.2.1"
 

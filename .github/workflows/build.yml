@@ -39,15 +39,28 @@ jobs:
             tools
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        timeout-minutes: 5
+        timeout-minutes: 10
         # Only fontconfig headers are needed: X11, Wayland and xkbcommon load at
         # runtime. Skipping apt when they are present avoids flaky package mirrors.
+        # A regional mirror once stalled this step past its timeout, so a failed
+        # or slow attempt retries against the Azure mirror before giving up.
         run: |
           if pkg-config --exists fontconfig; then
             echo "fontconfig headers already installed"
-          else
-            sudo apt-get -o Acquire::Retries=3 update
+            exit 0
+          fi
+          install_deps() {
+            sudo apt-get -o Acquire::Retries=3 update || return 1
             sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libfontconfig-dev
+          }
+          # The first attempt gets its own deadline so a stalled mirror cannot
+          # consume the whole step timeout before the Azure retry runs.
+          export -f install_deps
+          if ! timeout 300 bash -c install_deps; then
+            echo "Default mirror failed or stalled; retrying with azure.archive.ubuntu.com"
+            sudo sed -i -E 's|https?://[A-Za-z0-9.-]*archive\.ubuntu\.com|http://azure.archive.ubuntu.com|g' \
+              /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+            install_deps
           fi
       - run: cargo fmt --all -- --check
         if: runner.os == 'Linux'
