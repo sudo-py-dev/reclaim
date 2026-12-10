@@ -213,13 +213,3 @@ jobs:
           else
             gh release create "$TAG" dist/* --verify-tag --generate-notes --title "Reclaim $TAG"
           fi
-      - name: Refresh website
-        env:
-          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
-        run: |
-          if [ -z "$VERCEL_DEPLOY_HOOK" ]; then
-            echo "VERCEL_DEPLOY_HOOK is not set; skipping website rebuild."
-            exit 0
-          fi
-          curl --fail --silent --show-error --retry 3 -X POST "$VERCEL_DEPLOY_HOOK" > /dev/null
-          echo "Website rebuild requested."

@@ -93,32 +93,12 @@ jobs:
           manifest-path: tools/Cargo.toml
           arguments: --config tools/deny.toml
           command: check advisories bans sources
-  website:
-    name: Website checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: website
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: website/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
-
   # Single check for branch protection: passes only when every job above passed
   # (or was skipped on purpose). The "main protection" ruleset requires it.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [build, supply-chain, website]
+    needs: [build, supply-chain]
     runs-on: ubuntu-latest
     steps:
       - name: Check results

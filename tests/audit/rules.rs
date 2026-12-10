@@ -501,7 +501,6 @@ pub(crate) fn leftovers(ws: &Workspace) -> Vec<Finding> {
         if !code
             || upstream_slint
             || file.path.starts_with("tests/audit/")
-            || file.path.starts_with("website/")
         {
             continue;
         }
@@ -537,7 +536,6 @@ pub(crate) fn leftovers(ws: &Workspace) -> Vec<Finding> {
     for file in &ws.text {
         let copy = file.path.starts_with("locales/")
             || file.path.starts_with("ui/")
-            || file.path.starts_with("website/src/")
             || file.path.ends_with(".md");
         if !copy {
             continue;

@@ -4,7 +4,7 @@
   <p><strong>Get back deleted photos, documents and other files.</strong></p>
   <p>Free, open source, and scanning never changes your drive.<br>For Windows, macOS and Linux, in 10 languages.</p>
 
-[**Download Reclaim**](#download) · [Lost files just now?](#lost-files-just-now-do-this-first) · [How to recover](#how-to-recover-your-files) · [Problems and fixes](#problems-and-fixes)
+[**Download Reclaim**](#download) · [Website](https://sudopydev.vercel.app/tool/reclaim) · [Lost files just now?](#lost-files-just-now-do-this-first) · [How to recover](#how-to-recover-your-files) · [Problems and fixes](#problems-and-fixes)
 
 [![Latest release](https://img.shields.io/github/v/release/sudo-py-dev/reclaim?color=3584e4)](https://github.com/sudo-py-dev/reclaim/releases/latest)
 [![Desktop builds](https://github.com/sudo-py-dev/reclaim/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/sudo-py-dev/reclaim/actions/workflows/build.yml)
@@ -157,7 +157,7 @@ cd reclaim
 cargo run --release --locked
 ```
 
-The [developer guide](docs/DEVELOPMENT.md) covers building, drive permissions, architecture and detailed limits, and [TESTING.md](docs/TESTING.md) every test and its results. See also the [format research](docs/FILE_FORMAT_RESEARCH.md), [translation notes](locales/README.md) and the [website](website/README.md).
+The [developer guide](docs/DEVELOPMENT.md) covers building, drive permissions, architecture and detailed limits, and [TESTING.md](docs/TESTING.md) every test and its results. See also the [format research](docs/FILE_FORMAT_RESEARCH.md) and [translation notes](locales/README.md).
 
 <details>
 <summary>How scanning works</summary>
@@ -175,7 +175,7 @@ Set the package version in `Cargo.toml`, refresh `Cargo.lock`, commit, and push 
 
 Windows builds statically link the Microsoft C++ runtime and verify the executable imports before packaging, so clean Windows installations do not need the Visual C++ Redistributable.
 
-The workflow publishes a stable GitHub release with generated release notes after all four builds pass, making the downloads and in-app update available immediately. Rerunning it for the same tag replaces the release assets and publishes any existing draft. Prereleases and drafts are ignored by the updater. Release asset names form the updater contract and must stay consistent with `src/updater.rs`. Forks should change the repository constant there. Every release also includes a Velopack Windows setup with its full update package (`reclaim-windows-x86_64-full.nupkg`), an xz-compressed Debian package, and architecture-specific macOS `.pkg` installers. Installer assets receive SHA-256 sidecars too. The macOS packages are unsigned until Developer ID signing and notarization credentials are configured; the workflow currently uses ad-hoc app signing. If the `VERCEL_DEPLOY_HOOK` secret is set, the workflow also asks Vercel to rebuild the website.
+The workflow publishes a stable GitHub release with generated release notes after all four builds pass, making the downloads and in-app update available immediately. Rerunning it for the same tag replaces the release assets and publishes any existing draft. Prereleases and drafts are ignored by the updater. Release asset names form the updater contract and must stay consistent with `src/updater.rs`. Forks should change the repository constant there. Every release also includes a Velopack Windows setup with its full update package (`reclaim-windows-x86_64-full.nupkg`), an xz-compressed Debian package, and architecture-specific macOS `.pkg` installers. Installer assets receive SHA-256 sidecars too. The macOS packages are unsigned until Developer ID signing and notarization credentials are configured; the workflow currently uses ad-hoc app signing.
 
 To build a native installer locally after compiling the release executable, run `cargo xtask package linux --binary target/release/reclaim` (or use `windows` / `macos` with the matching executable and `--arch aarch64` for Apple Silicon). The Rust tool requires `dpkg-deb` on Linux, the Velopack `vpk` tool on Windows (`dotnet tool install --global vpk --version 1.2.161`), or Apple command-line tools on macOS. Output goes to `dist/`.
 
