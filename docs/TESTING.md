@@ -193,14 +193,13 @@ compare SHA-256 hashes of what `FoundReader` returns against the originals.
 
 ## CI
 
-[Desktop CI](../.github/workflows/build.yml) runs the locked tests (including the
-audit and UI) and Clippy with warnings as errors on Linux, Windows and macOS;
-formatting once on Linux; `cargo-deny` for advisories, bans and sources; and a
-type-check and build of the website. It runs on pull requests, on `main` and
-weekly, with actions pinned to commit hashes. The
-[release workflow](../.github/workflows/release.yml) runs the same checks before
-building installers. Snap packages are built and smoke-tested in their own
-workflow, which fails if the window does not appear.
+[Desktop CI](../.github/workflows/build.yml) runs the locked tests (including
+the audit and UI) and Clippy with warnings as errors on Linux, Windows and
+macOS; formatting once on Linux; and `cargo-deny` for advisories, bans and
+sources. It runs on pull requests, on `main` and weekly, with actions pinned to
+commit hashes. The [release workflow](../.github/workflows/release.yml) runs the
+same checks before building installers. Snap packages are built and smoke-tested
+in their own workflow, which fails if the window does not appear.
 
 ## Not covered
 
