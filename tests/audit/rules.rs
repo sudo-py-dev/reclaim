@@ -498,10 +498,7 @@ pub(crate) fn leftovers(ws: &Workspace) -> Vec<Finding> {
         // Reclaim's conventions to the date module we patched as well as our app.
         let upstream_slint = file.path.starts_with("vendor/slint-core/")
             && file.path != "vendor/slint-core/date_time.rs";
-        if !code
-            || upstream_slint
-            || file.path.starts_with("tests/audit/")
-        {
+        if !code || upstream_slint || file.path.starts_with("tests/audit/") {
             continue;
         }
         for (index, line) in file.text.lines().enumerate() {
