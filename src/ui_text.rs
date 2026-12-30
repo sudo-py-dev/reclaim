@@ -166,6 +166,7 @@ pub fn apply(ui: &AppWindow) {
             "pt" => flags.get_pt(),
             "it" => flags.get_it(),
             "nl" => flags.get_nl(),
+            "tr" => flags.get_tr(),
             _ => flags.get_system(),
         }))
         .collect();

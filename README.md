@@ -2,7 +2,7 @@
   <img src="assets/icons/reclaim.png" alt="Reclaim app icon" width="88">
   <h1>Reclaim</h1>
   <p><strong>Get back deleted photos, documents and other files.</strong></p>
-  <p>Free, open source, and scanning never changes your drive.<br>For Windows, macOS and Linux, in 10 languages.</p>
+  <p>Free, open source, and scanning never changes your drive.<br>For Windows, macOS and Linux, in 11 languages.</p>
 
 [**Download Reclaim**](#download) · [Website](https://sudopydev.vercel.app/tool/reclaim) · [Lost files just now?](#lost-files-just-now-do-this-first) · [How to recover](#how-to-recover-your-files) · [Problems and fixes](#problems-and-fixes)
 

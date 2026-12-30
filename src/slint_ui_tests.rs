@@ -165,6 +165,7 @@ fn slint_workspace_renders_all_pages_and_filters_recovery_selection() {
         ("fr", i18n::Language::French),
         ("de", i18n::Language::German),
         ("ru", i18n::Language::Russian),
+        ("tr", i18n::Language::Turkish),
     ] {
         if let Ok(locales) = std::env::var("RECLAIM_PREVIEW_LOCALES")
             && !locales.split(',').any(|locale| locale == code)
@@ -1532,6 +1533,7 @@ fn destination_review_offers_a_safe_choice_and_never_accepts_the_source_drive() 
         ("es", i18n::Language::Spanish),
         ("fr", i18n::Language::French),
         ("ru", i18n::Language::Russian),
+        ("tr", i18n::Language::Turkish),
     ] {
         i18n::with_language(language, || {
             ui_text::apply(&ui);
@@ -1799,6 +1801,7 @@ fn language_picker_keeps_country_flags_aligned_with_native_names() {
         ("Português", flags.get_pt()),
         ("Italiano", flags.get_it()),
         ("Nederlands", flags.get_nl()),
+        ("Türkçe", flags.get_tr()),
     ] {
         let index = names.iter().position(|label| label == name).unwrap();
         assert_eq!(icons.row_data(index), Some(expected));
