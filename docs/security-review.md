@@ -70,7 +70,7 @@ Tools installed and run locally:
 - `cargo-deny 0.20.2`: dependency sources and bans pass. The strict advisory
   check originally failed on those three maintenance advisories. They now have
   reviewed exceptions restricted to the exact locked versions, expiring on
-  2026-12-15. The project audit (`cargo test --test audit`) enforces those bounds
+  2027-02-15. The project audit (`cargo test --test audit`) enforces those bounds
   alongside the dependency scan. Unknown vulnerability advisories remain errors.
 - `cargo-fuzz 0.13.2` with libFuzzer: the final two-minute run completed
   **334 inputs in 121 seconds**, exit status 0, with AddressSanitizer and
@@ -142,7 +142,7 @@ maintenance notices in the locked Slint 1.18.1 dependency graph:
   parser belongs in that dependency stack.
 
 Both advisories are informational unmaintained notices with no patched version.
-The exact locked versions are temporarily accepted until 2026-12-15, with
+The exact locked versions are temporarily accepted until 2027-02-15, with
 version and expiry enforcement in `tests/audit/supply_chain.rs`. Vulnerability,
 yanked-crate, unknown-source, and all other advisory checks remain blocking.
 

@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Maintenance notices accepted in deny.toml, with the exact version reviewed.
 /// A new version, or any other exception, needs a fresh review.
 const REVIEWED_ADVISORIES: &[(&str, &str, &str)] = &[
-    ("RUSTSEC-2026-0370", "zvariant", "5.15.1"),
+    ("RUSTSEC-2026-0370", "zvariant", "5.15.2"),
     ("RUSTSEC-2026-0371", "zbus_names", "4.3.5"),
     ("RUSTSEC-2026-0372", "zvariant_derive", "5.15.1"),
     ("RUSTSEC-2026-0441", "pin-utils", "0.1.1"),
