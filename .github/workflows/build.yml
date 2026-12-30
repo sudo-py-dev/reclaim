@@ -93,8 +93,9 @@ jobs:
           manifest-path: tools/Cargo.toml
           arguments: --config tools/deny.toml
           command: check advisories bans sources
-  # Single check for branch protection: passes only when every job above passed
-  # (or was skipped on purpose). The "main protection" ruleset requires it.
+  # Single check for branch protection: passes only when every job above passed.
+  # Any other result blocks, also "abandoned", when GitHub had no free machine.
+  # The "main protection" ruleset requires it.
   ci-ok:
     name: ci-ok
     if: always()
@@ -106,4 +107,9 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "job results: $RESULTS"
-          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A job ended as $result. Run the failed jobs again."
+              exit 1
+            fi
+          done
