@@ -200,12 +200,13 @@ jobs:
         # Files people may already have are never swapped: a published version
         # is final, and only an unfinished draft can be completed by a rerun.
         run: |
-          state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
-          case "$state" in
-            false)
+          # A failed request stops here; only an empty answer means "no release yet".
+          drafts="$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          case "$drafts" in
+            *false*)
               echo "::error::$TAG is already published. Release a new version instead."
               exit 1 ;;
-            none) gh release create "$TAG" --draft --verify-tag --generate-notes --title "Reclaim $TAG" ;;
+            "") gh release create "$TAG" --draft --verify-tag --generate-notes --title "Reclaim $TAG" ;;
           esac
           gh release upload "$TAG" dist/* --clobber
           gh release edit "$TAG" --draft=false
