@@ -48,7 +48,7 @@ and invalid update sizes including u64::MAX.
   inspected but were not built or exercised on this Linux host.
 - Update signatures protect against a compromised release page or token, but
   not against theft of the signing key itself. Keep the private key offline and
-  in the repository secret only; rotating it requires shipping a release signed
+  in the `release` environment secret only; rotating it requires shipping a release signed
   with the old key that contains the new public key.
 - Update signing is separate from OS code signing (Windows Authenticode, Apple
   Developer ID). Those certificates are not configured, so Windows SmartScreen
